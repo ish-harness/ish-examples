@@ -1,0 +1,56 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Virtual environments
+.venv/
+env/
+venv/
+ENV/
+
+# Build artifacts & package outputs
+dist/
+build/
+*.egg-info/
+.eggs/
+
+# Testing & Coverage
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Node / TypeScript
+node_modules/
+.npm/
+
+# .NET / C#
+bin/
+obj/
+*.user
+*.suo
+
+# Java / Maven
+target/
+*.class
+
+# macOS & IDEs
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.bak
+
+# Local credentials
+.env
+.env.*
+!.env.example
+
+# Local runtime databases and compiled Go example binary
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+/go/go

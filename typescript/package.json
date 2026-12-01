@@ -1,0 +1,17 @@
+{
+  "name": "ish-typescript-examples",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "quickstart": "node 01_quickstart.mjs",
+    "workflows": "node 02_workflows.mjs",
+    "skills": "node 03_skills.mjs"
+  },
+  "dependencies": {
+    "ish-harness": "file:../../ish-harness/sdks/typescript"
+  }
+}

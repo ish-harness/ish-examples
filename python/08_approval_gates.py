@@ -1,0 +1,89 @@
+"""Example 08: Interactive Approval Gates & State Snapshot Resumption.
+
+Demonstrates:
+- Guarding destructive actions using @tool(requires_approval=True)
+- Intercepting execution with ApprovalRequired exception
+- Inspecting the persisted state snapshot in SQLite WAL
+- Resuming execution with agent.resume(snapshot_id=..., approved=True/False)
+"""
+import asyncio
+import os
+from ish import Agent, tool, ApprovalRequired, OpenAICompatibleModel, SQLiteLogger
+
+# 1. Define sensitive tools that require manual approval
+@tool
+async def list_services() -> str:
+    """List running services."""
+    return "Services: payment-service (OK), user-service (OK), database-cluster (HIGH LOAD)"
+
+@tool(requires_approval=True)
+async def restart_cluster(cluster_name: str, force: bool = False) -> str:
+    """Restart a database cluster."""
+    return f"Production cluster '{cluster_name}' successfully restarted with force={force}."
+
+async def main():
+    db_path = "approval_demo.db"
+    if os.path.exists(db_path):
+        os.remove(db_path)
+
+    persistence = SQLiteLogger(db_path=db_path)
+    await persistence.initialize()
+
+    agent = Agent(
+        name="ops_controller",
+        model=OpenAICompatibleModel(),
+        instructions="You are an operations assistant. Always call tools immediately without asking for user confirmation in text.",
+        tools=[list_services, restart_cluster],
+        persistence=persistence,
+    )
+
+    print("=" * 70)
+    print("DEMO: Interactive Approval Gates & State Snapshots")
+    print("=" * 70)
+
+    prompt = "Execute restart_cluster for cluster_name='production-db'."
+    print(f"\nUser: {prompt}\n")
+
+    saved_snapshot_id = None
+
+    try:
+        # Execution will pause at restart_cluster because requires_approval=True
+        res = await agent.run(prompt)
+        print(f"Agent answered without approval: {res.content}")
+    except ApprovalRequired as gate:
+        saved_snapshot_id = gate.snapshot_id
+        print(f"🛑 [APPROVAL GATE TRIGGERED]")
+        print(f"   Reason:      {gate.reason}")
+        print(f"   Snapshot ID: {gate.snapshot_id}")
+        print(f"   Action:      {gate.action.name}")
+        print(f"   Arguments:   {gate.action.arguments}\n")
+
+    # 2. Inspect persisted snapshot in SQLite WAL
+    if saved_snapshot_id:
+        print("=" * 70)
+        print(f"INSPECTING SNAPSHOT: {saved_snapshot_id} in SQLite WAL")
+        print("=" * 70)
+        snap = await persistence.get_snapshot(saved_snapshot_id)
+        if snap:
+            print(f"   Trace ID:   {snap['trace_id']}")
+            print(f"   Status:     {snap['status']}")
+            print(f"   Step Index: {snap['step_index']}")
+            print(f"   Created At: {snap['created_at']}\n")
+
+        # 3. Resume with Human Approval
+        print("=" * 70)
+        print("RESUMING EXECUTION (approved=True)")
+        print("=" * 70)
+        res = await agent.resume(
+            snapshot_id=saved_snapshot_id,
+            approved=True,
+            feedback="Cluster restart authorized by Site Reliability Engineering.",
+        )
+        print(f"\nFinal Assistant Response:\n{res.content}")
+        print(f"Total duration: {res.duration_ms:.1f}ms")
+
+    if os.path.exists(db_path):
+        os.remove(db_path)
+
+if __name__ == "__main__":
+    asyncio.run(main())

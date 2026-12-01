@@ -1,0 +1,98 @@
+"""Example 09: Real-Time Streaming & Zero-Dependency HTTP/SSE Server.
+
+Demonstrates:
+- In-process real-time token and tool event streaming via async generator
+- Native zero-dependency async HTTP & SSE API server (serve on asyncio.start_server)
+- Making client requests to GET /health, POST /run, and GET /stream (SSE)
+"""
+import asyncio
+import httpx
+from ish import Agent, tool, OpenAICompatibleModel, serve
+
+# 1. Custom tool
+@tool
+async def get_system_load() -> str:
+    """Check current system CPU and memory load."""
+    return "CPU: 18.4%, Memory: 6.2GB / 32GB, Active Goroutines/Tasks: 42"
+
+agent = Agent(
+    name="stream_demo_agent",
+    model=OpenAICompatibleModel(),
+    instructions="You are a real-time system monitoring assistant.",
+    tools=[get_system_load],
+)
+
+async def demo_in_process_streaming():
+    print("=" * 70)
+    print("PART 1: In-Process Real-Time Event Streaming (agent.stream)")
+    print("=" * 70)
+
+    prompt = "Check current system load and summarize in 2 sentences."
+    print(f"\nUser: {prompt}\nStreaming response: ", end="", flush=True)
+
+    token_count = 0
+    final_text = ""
+    async for event in agent.stream(prompt):
+        if event.event_type == "token":
+            print(event.data, end="", flush=True)
+            final_text += str(event.data)
+            token_count += 1
+        elif event.event_type == "tool_start":
+            tool_name = event.data.get("tool") or event.data.get("name")
+            print(f"\n[Tool Started: {tool_name}]", flush=True)
+        elif event.event_type == "tool_end":
+            tool_name = event.data.get("tool") or event.data.get("name")
+            print(f"[Tool Finished: {tool_name}]\n", flush=True)
+        elif event.event_type == "done":
+            if not final_text and event.data.get("content"):
+                print(event.data["content"], flush=True)
+
+    print(f"\nStream complete ({token_count} token chunks streamed).\n")
+
+async def demo_native_http_server():
+    print("=" * 70)
+    print("PART 2: Native Zero-Dependency HTTP & SSE Server (serve)")
+    print("=" * 70)
+
+    # Spawn native asyncio HTTP server on port 8991
+    server = serve(agent, host="127.0.0.1", port=8991)
+    server_task = asyncio.create_task(server.start())
+    await asyncio.sleep(0.2)  # Wait for socket bind
+
+    try:
+        async with httpx.AsyncClient(base_url="http://127.0.0.1:8991", timeout=15.0) as client:
+            # 1. Health check
+            health_resp = await client.get("/health")
+            print(f"1. GET /health -> Status {health_resp.status_code}: {health_resp.json()}")
+
+            # 2. Synchronous run endpoint
+            print("\n2. POST /run:")
+            run_resp = await client.post("/run", json={"prompt": "What is 15 * 8?"})
+            print(f"   Status {run_resp.status_code}")
+            run_data = run_resp.json()
+            print(f"   Output: {run_data.get('content')}")
+            print(f"   Trace ID: {run_data.get('trace_id')} ({run_data.get('duration_ms', 0):.1f}ms)")
+
+            # 3. Server-Sent Events (SSE) streaming endpoint
+            print("\n3. GET /stream (Server-Sent Events):")
+            async with client.stream("GET", "/stream?prompt=Say+hello+in+French") as sse_resp:
+                print(f"   Status {sse_resp.status_code} ({sse_resp.headers.get('content-type')})")
+                print("   SSE chunks received:")
+                async for line in sse_resp.aiter_lines():
+                    if line.startswith("data:"):
+                        print(f"   {line[:80]}...")
+
+    finally:
+        await server.stop()
+        server_task.cancel()
+        try:
+            await server_task
+        except asyncio.CancelledError:
+            pass
+
+async def main():
+    await demo_in_process_streaming()
+    await demo_native_http_server()
+
+if __name__ == "__main__":
+    asyncio.run(main())
