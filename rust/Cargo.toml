@@ -1,0 +1,13 @@
+[package]
+name = "ish-examples-rust"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+ish-harness = { path = "../../ish-harness/crates/ish-harness" }
+ish-workflows = { path = "../../ish-harness/crates/ish-workflows" }
+serde_json = "1.0"
+uuid = { version = "1", features = ["v4"] }
+async-trait = "0.1"
+tokio = { version = "1", features = ["rt-multi-thread"] }
