@@ -3,7 +3,7 @@
 Demonstrates:
 - Synchronous isolated subagent handoff (zero context pollution in parent history)
 - Asynchronous delegation fleet (non-blocking background workers)
-- Mid-flight steering via update_subagent
+- Recording guidance on a durable job via update_subagent
 - Polling, listing, and collecting subagent results
 """
 import asyncio
@@ -57,7 +57,7 @@ async def demo_sync_isolated_delegation():
 
 async def demo_async_delegation_fleet():
     print("\n" + "=" * 70)
-    print("PART 2: Asynchronous Background Fleet with Mid-Flight Steering")
+    print("PART 2: Asynchronous Background Fleet with Durable Job Guidance")
     print("=" * 70)
 
     # Create fleet containing both analysts
@@ -90,8 +90,8 @@ async def demo_async_delegation_fleet():
     job1_id = job1_msg.split("'")[3]
     job2_id = job2_msg.split("'")[3]
 
-    # Mid-flight steering: Update Job 1 with new priorities
-    print("\n2. Sending mid-flight steering update to Job 1...")
+    # Store guidance on the job record for work that reads it.
+    print("\n2. Recording guidance on Job 1...")
     update_res = await update_tool(
         job_id=job1_id,
         message="Important: Focus specifically on Solar Photovoltaics efficiency.",

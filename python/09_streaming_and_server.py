@@ -54,20 +54,20 @@ async def demo_native_http_server():
     print("PART 2: Native Zero-Dependency HTTP & SSE Server (serve)")
     print("=" * 70)
 
-    # Spawn native asyncio HTTP server on port 8991
-    server = serve(agent, host="127.0.0.1", port=8991)
-    server_task = asyncio.create_task(server.start())
-    await asyncio.sleep(0.2)  # Wait for socket bind
+    server = serve(agent, host="127.0.0.1", port=0)
+    await server.start()
 
     try:
-        async with httpx.AsyncClient(base_url="http://127.0.0.1:8991", timeout=15.0) as client:
+        async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{server.port}", timeout=15.0) as client:
             # 1. Health check
             health_resp = await client.get("/health")
+            health_resp.raise_for_status()
             print(f"1. GET /health -> Status {health_resp.status_code}: {health_resp.json()}")
 
             # 2. Synchronous run endpoint
             print("\n2. POST /run:")
             run_resp = await client.post("/run", json={"prompt": "What is 15 * 8?"})
+            run_resp.raise_for_status()
             print(f"   Status {run_resp.status_code}")
             run_data = run_resp.json()
             print(f"   Output: {run_data.get('content')}")
@@ -76,6 +76,7 @@ async def demo_native_http_server():
             # 3. Server-Sent Events (SSE) streaming endpoint
             print("\n3. GET /stream (Server-Sent Events):")
             async with client.stream("GET", "/stream?prompt=Say+hello+in+French") as sse_resp:
+                sse_resp.raise_for_status()
                 print(f"   Status {sse_resp.status_code} ({sse_resp.headers.get('content-type')})")
                 print("   SSE chunks received:")
                 async for line in sse_resp.aiter_lines():
@@ -84,11 +85,6 @@ async def demo_native_http_server():
 
     finally:
         await server.stop()
-        server_task.cancel()
-        try:
-            await server_task
-        except asyncio.CancelledError:
-            pass
 
 async def main():
     await demo_in_process_streaming()

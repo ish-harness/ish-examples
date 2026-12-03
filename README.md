@@ -2,7 +2,7 @@
 
 This directory contains standalone, runnable examples demonstrating the **Isolated State Harness (`ish`)** across all supported languages: **Rust**, **Python**, **TypeScript**, **C#**, **Java**, and **Go**.
 
-All SDKs use the shared **Rust workspace runtime** (the `crates/*` implementation exposed through Rust APIs and the versioned C ABI). The conformance suite checks declared cross-language contracts, but it does not prove that every public method delegates all portable behavior to Rust. A method-level source-ownership audit is still in progress; do not treat these examples or matching results as evidence that every SDK is already a thin binding. Host callbacks, runtime bridges, transport listeners, resource lifetimes, and language-specific value conversion remain in their respective SDKs.
+The SDKs use the shared **Rust workspace runtime** through Rust APIs and the versioned C ABI. These examples use each SDK's public APIs and host-language adapters.
 
 ---
 
@@ -28,49 +28,54 @@ idiomatic SDK APIs, so their surrounding code and optional details can differ.
 Java example files are under `java/src/main/java/io/github/ishharness/examples/`.
 
 Example 02 first demonstrates replayable durable steps, then runs the unified
-`DurableWorkflow` control-flow API against a host-owned in-memory
-`StorageConnector`. The second run reuses the same workflow ID and connector to
-show parallel branches, a bounded map, Rust-evaluated conditional looping, and
-replay without re-running completed callbacks. It runs offline and needs no LLM
-API key.
+`DurableWorkflow` control-flow API with an in-memory `StorageConnector`. The
+non-Rust examples define the connector in the host language; Rust uses the
+shared `InMemoryStorageConnector`. The second run reuses the same workflow ID
+and connector to show parallel branches, a bounded map, Rust-evaluated
+conditional looping, and replay without re-running completed callbacks. It
+runs offline and needs no LLM API key.
 
 Example 11 is a deterministic sandbox API walkthrough: it reads workspace
 guidance and applies/verifies a known edit. It does not ask a model to make the
 change; the same manual operation is shown in all six languages.
 
-When using a source checkout before packages are published, the SDKs need
-language-specific setup in addition to the shared Rust runtime. Run these from
-the `ish-examples` directory:
+When using sibling SDK source checkouts instead of registry packages, the SDKs
+need language-specific setup in addition to the shared Rust runtime. Run these
+from the `ish-examples` directory:
 
 ```bash
-# Build the shared library used directly by Go and C#.
+# Build the shared library used directly by Go, C#, and Java.
 (cd ../ish-harness && cargo build -p ish-core --release)
 
 # Build/install the sibling Python SDK into its uv environment.
-uv sync --directory ../ish-harness/sdks/python --extra dev
+uv sync --locked --directory ../ish-harness/sdks/python --extra dev
 
 # Install the sibling Java SDK into the local Maven repository.
 mvn -f ../ish-harness/sdks/java/pom.xml install -DskipTests
 
-# Link TypeScript examples to the sibling SDK package.
+# Build the sibling TypeScript SDK, then link the examples to it.
+(cd ../ish-harness/sdks/typescript && npm ci && npm run build:native && npm run build)
 (cd typescript && npm install)
 ```
 
-For Go and C#, set `ISH_NATIVE_LIBRARY` to the library built above. Rust uses
+For Go, C#, and Java, set `ISH_NATIVE_LIBRARY` to the absolute path of the library built above. Rust uses
 the sibling crate through a Cargo path dependency. Python uses the uv
 environment at `ish-harness/sdks/python`; run an example with
-`uv run --project ../ish-harness/sdks/python python python/02_workflows.py`.
+`uv run --locked --project ../ish-harness/sdks/python --extra dev python python/02_workflows.py`.
 
 ---
 
 ## 1. Python 3.11+ (`python/`)
 
-Install the published wheel:
+Install the published Python package from PyPI with:
 ```bash
 pip install ish-harness
 ```
 
-Run any example directly:
+To use the sibling source checkout instead, follow the setup above; it installs
+the local Python SDK and builds its Rust extension.
+
+Set `OPENAI_API_KEY` for examples that use the OpenAI provider. Run an example directly:
 ```bash
 python python/01_quickstart.py
 python python/02_workflows.py
@@ -124,14 +129,14 @@ ISH_NATIVE_LIBRARY="/absolute/path/to/libish_core.dylib" dotnet run --project cs
 
 Uses the finalized Foreign Function & Memory (FFM / Panama) API with zero JNI overhead.
 
-Run individual examples via Maven exec profiles or run all. In a source
-checkout, first install the sibling SDK using the setup command above:
+In a source checkout, install the sibling SDK using the setup command above.
+Then run one example or the whole suite:
 ```bash
 # Run specific example (e.g. 01_quickstart, 02_workflows, 08_approval_gates, 11_cli_coding_agent)
-MAVEN_OPTS="--enable-native-access=ALL-UNNAMED" mvn -f java/pom.xml exec:java@02_workflows
+MAVEN_OPTS="--enable-native-access=ALL-UNNAMED" mvn -f java/pom.xml compile exec:java@02_workflows
 
 # Run all examples sequentially
-MAVEN_OPTS="--enable-native-access=ALL-UNNAMED" mvn -f java/pom.xml exec:java
+MAVEN_OPTS="--enable-native-access=ALL-UNNAMED" mvn -f java/pom.xml compile exec:java
 ```
 
 ---

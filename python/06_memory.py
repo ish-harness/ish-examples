@@ -7,8 +7,8 @@ Demonstrates:
 - AGENTS.md parsing and automated pitfall recording (https://agents.md open standard)
 """
 import asyncio
-import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from ish import Agent, AgentsMdMemory, MemoryStore, OpenAICompatibleModel
 
 async def demo_scoped_memory():
@@ -54,27 +54,25 @@ async def demo_scoped_memory():
     res = await agent.run(prompt)
     print(f"Agent:\n{res.content}\n")
 
-def demo_agents_md():
+def demo_agents_md(directory: Path):
     print("=" * 70)
     print("PART 2: AGENTS.md Repository Memory & Automated Pitfall Recording")
     print("=" * 70)
 
-    demo_agents_file = "DEMO_AGENTS.md"
-    if os.path.exists(demo_agents_file):
-        os.remove(demo_agents_file)
+    demo_agents_file = directory / "AGENTS.md"
 
     # Write initial conventions
-    with open(demo_agents_file, "w") as f:
+    with demo_agents_file.open("w", encoding="utf-8") as f:
         f.write("# Project Conventions\n\n- All API endpoints must return ISO 8601 timestamps.\n- Use async def for all I/O calls.\n")
 
-    repo_mem = AgentsMdMemory(file_path=demo_agents_file)
+    repo_mem = AgentsMdMemory(file_path=str(demo_agents_file))
     print("\n1. Initial Loaded AGENTS.md:")
     print(repo_mem.load())
 
     # Record newly learned pitfall
     print("\n2. Recording new pitfall observed during execution...")
     repo_mem.append_pitfall(
-        lesson="Never mutate shared dictionary in place during concurrent coroutines.",
+        pitfall="Never mutate shared dictionary in place during concurrent coroutines.",
         context="Worker pool race condition",
     )
 
@@ -84,12 +82,10 @@ def demo_agents_md():
     print("\n4. Rendered System Prompt Block:")
     print(repo_mem.get_system_prompt_block())
 
-    if os.path.exists(demo_agents_file):
-        os.remove(demo_agents_file)
-
 async def main():
     await demo_scoped_memory()
-    demo_agents_md()
+    with TemporaryDirectory(prefix="ish-memory-demo-") as directory:
+        demo_agents_md(Path(directory))
 
 if __name__ == "__main__":
     asyncio.run(main())

@@ -1,7 +1,7 @@
 """Example 03: Progressive Disclosure Skills (agentskills.io Specification).
 
 Demonstrates:
-- 100% compliance with open agentskills.io standard (portable to Claude and Antigravity)
+- Discovery of skills in the agentskills.io format
 - Level 1: System prompt catalog with name and description
 - Level 2: On-demand instruction inspection via read_skill tool
 - Level 3: Reference files (references/checklist.md) and executable scripts (scripts/)
@@ -92,7 +92,7 @@ async def main():
 
     # Agent checks the skill checklist
     skill_tool = agent.primitives["read_skill"]
-    checklist_content = await skill_tool(skill_name="code-review", file_path="references/checklist.md")
+    checklist_content = await skill_tool(name="code-review", file_path="references/checklist.md")
     print(f"   -> Agent loads Level 3 checklist via read_skill:\n{checklist_content[:180]}...\n")
 
     # Agent runs static analysis tool
@@ -105,11 +105,11 @@ async def main():
     print(f"   -> Agent delegates task to subagent: security_analyst -> {subagent_res}")
 
     # Agent recalls policy from memory
-    mem_res = await agent.primitives["recall_memory"]("review_policy")
+    mem_res = await agent.primitives["recall_memory"](query="review_policy")
     print(f"   -> Agent checks memory: recall_memory -> {mem_res}")
 
     print("\n" + "=" * 75)
-    print("SUCCESS: Full agentskills.io standard with pure orchestrator pattern!")
+    print("Skill discovery and agent tool composition verified.")
     print("=" * 75)
 
 if __name__ == "__main__":

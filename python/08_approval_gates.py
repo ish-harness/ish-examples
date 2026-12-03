@@ -7,8 +7,9 @@ Demonstrates:
 - Resuming execution with agent.resume(snapshot_id=..., approved=True/False)
 """
 import asyncio
-import os
-from ish import Agent, tool, ApprovalRequired, OpenAICompatibleModel, SQLiteLogger
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from ish import Agent, tool, ApprovalRequired, MockModel, ModelResponse, SQLiteLogger, ToolCall
 
 # 1. Define sensitive tools that require manual approval
 @tool
@@ -19,19 +20,17 @@ async def list_services() -> str:
 @tool(requires_approval=True)
 async def restart_cluster(cluster_name: str, force: bool = False) -> str:
     """Restart a database cluster."""
-    return f"Production cluster '{cluster_name}' successfully restarted with force={force}."
+    return f"Simulated restart of '{cluster_name}' with force={force}."
 
-async def main():
-    db_path = "approval_demo.db"
-    if os.path.exists(db_path):
-        os.remove(db_path)
-
-    persistence = SQLiteLogger(db_path=db_path)
-    await persistence.initialize()
-
+async def demo_approval(persistence: SQLiteLogger):
     agent = Agent(
         name="ops_controller",
-        model=OpenAICompatibleModel(),
+        model=MockModel([
+            ModelResponse(tool_calls=[
+                ToolCall(name="restart_cluster", arguments={"cluster_name": "production-db"}),
+            ]),
+            ModelResponse(content="The simulated restart is complete."),
+        ]),
         instructions="You are an operations assistant. Always call tools immediately without asking for user confirmation in text.",
         tools=[list_services, restart_cluster],
         persistence=persistence,
@@ -68,7 +67,7 @@ async def main():
             print(f"   Trace ID:   {snap['trace_id']}")
             print(f"   Status:     {snap['status']}")
             print(f"   Step Index: {snap['step_index']}")
-            print(f"   Created At: {snap['created_at']}\n")
+            print()
 
         # 3. Resume with Human Approval
         print("=" * 70)
@@ -82,8 +81,16 @@ async def main():
         print(f"\nFinal Assistant Response:\n{res.content}")
         print(f"Total duration: {res.duration_ms:.1f}ms")
 
-    if os.path.exists(db_path):
-        os.remove(db_path)
+    agent.close()
+
+async def main():
+    with TemporaryDirectory(prefix="ish-approval-demo-") as directory:
+        persistence = SQLiteLogger(db_path=str(Path(directory) / "approval.db"))
+        try:
+            await persistence.initialize()
+            await demo_approval(persistence)
+        finally:
+            await persistence.close()
 
 if __name__ == "__main__":
     asyncio.run(main())

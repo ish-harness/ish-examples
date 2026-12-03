@@ -7,20 +7,14 @@ Demonstrates:
 - Declarative PermissionRule security engine (allow/deny policies with glob matching)
 """
 import asyncio
-import os
-import shutil
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from ish import LocalSandbox, PermissionRule, PermissionsManager, eval_code, filesystem_tools
 
-async def main():
+async def main(sandbox_dir: Path):
     print("=" * 70)
     print("DEMO: Sandboxed Filesystem & Declarative Permissions")
     print("=" * 70)
-
-    sandbox_dir = Path("./demo_workspace").resolve()
-    if sandbox_dir.exists():
-        shutil.rmtree(sandbox_dir)
-    sandbox_dir.mkdir(parents=True, exist_ok=True)
 
     # 1. Instantiate the sandbox and retrieve its 8 tools
     sandbox = LocalSandbox(root_dir=sandbox_dir)
@@ -92,9 +86,6 @@ async def main():
     del_res = await tool_map["delete"](path="config.json")
     print(f"   {del_res}")
 
-    # Cleanup
-    if sandbox_dir.exists():
-        shutil.rmtree(sandbox_dir)
-
 if __name__ == "__main__":
-    asyncio.run(main())
+    with TemporaryDirectory(prefix="ish-sandbox-demo-") as directory:
+        asyncio.run(main(Path(directory).resolve()))
