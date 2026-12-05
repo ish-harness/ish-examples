@@ -1,6 +1,6 @@
 import asyncio
 import os
-from ish import Agent, tool, InterceptorRegistry, LifecycleContext, OpenAICompatibleModel
+from ish import Agent, tool, OpenAICompatibleModel
 
 # 1. Define tools with standard async Python
 @tool
@@ -14,17 +14,6 @@ async def calculate_trip_cost(days: int, hotel_rate: float, flight_cost: float) 
     total = (days * hotel_rate) + flight_cost
     return f"Estimated trip cost for {days} days: ${total:.2f}"
 
-# 2. Attach lifecycle hooks via interceptors
-interceptors = InterceptorRegistry()
-
-@interceptors.before()
-def on_before(ctx: LifecycleContext):
-    print(f"👉 [START] {ctx.entity_type.value.upper()}: {ctx.entity_name}")
-
-@interceptors.after()
-def on_after(ctx: LifecycleContext):
-    print(f"✅ [DONE]  {ctx.entity_type.value.upper()}: {ctx.entity_name} ({ctx.duration_ms:.1f}ms)")
-
 # 3. Create the Agent
 agent = Agent(
     name="travel_concierge",
@@ -33,7 +22,6 @@ agent = Agent(
     ),
     instructions="You are a helpful travel planning assistant.",
     tools=[get_weather, calculate_trip_cost],
-    interceptors=interceptors,
 )
 
 async def main():

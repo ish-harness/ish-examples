@@ -21,38 +21,47 @@ async def demo_scoped_memory():
     store = MemoryStore()
 
     # 2. Store memories across different scopes
-    await store.store_async(key="user_name", value="Dr. Eleanor Vance", scope="user")
-    await store.store_async(key="preferred_format", value="Bullet points with LaTeX math", scope="user")
-    await store.store_async(key="db_host", value="prod-cluster.internal:5432", scope="global")
-    await store.store_async(key="session_context", value="Debugging memory leak in worker pool", scope="thread")
+    store.store(key="user_name", content="Dr. Eleanor Vance", scope="user")
+    store.store(key="preferred_format", content="Bullet points with LaTeX math", scope="user")
+    store.store(key="db_host", content="prod-cluster.internal:5432", scope="global")
+    store.store(key="session_context", content="Debugging memory leak in worker pool", scope="thread")
 
     print("\n1. Stored memories in the Rust-backed scoped store.")
 
     # 3. Retrieve and search memories
     print("\n2. Direct memory recall by key:")
-    user_name = await store.get_async("user_name", scope="user")
-    fmt = await store.get_async("preferred_format", scope="user")
+    user_name = store.get("user_name", scope="user")
+    fmt = store.get("preferred_format", scope="user")
     print(f"   user:user_name -> '{user_name}'")
     print(f"   user:preferred_format -> '{fmt}'")
 
     print("\n3. Substring search across all scopes:")
-    results = await store.search_async("cluster")
+    results = store.search("cluster")
     for r in results:
         print(f"   Found [{r['scope'].upper()}] {r['key']} = {r['value']}")
 
-    # 4. Integrate memory into an Agent
-    print("\n4. Equipping Agent with autonomous memory tools via memory=store:")
+    # 4. Integrate memory through the common Agent fields
+    print("\n4. Attaching Rust-generated memory instructions and tools explicitly:")
     agent = Agent(
         name="memory_assistant",
         model=OpenAICompatibleModel(),
-        instructions="You are an assistant with scoped memory. Always call recall_memory to look up user preferences before answering.",
-        memory=store,
+        instructions="\n\n".join(
+            part
+            for part in (
+                "You are an assistant with scoped memory. Always call recall_memory to look up user preferences before answering.",
+                store.get_system_prompt_block(),
+            )
+            if part
+        ),
+        tools=store.get_tools(),
     )
 
     prompt = "What is my preferred output format?"
     print(f"\nUser: {prompt}")
-    res = await agent.run(prompt)
-    print(f"Agent:\n{res.content}\n")
+    print("Agent tools:", [item.name for item in store.get_tools()])
+    print("The example does not call a model; run the Agent with the prompt above to use these tools.")
+    agent.close()
+    store.close()
 
 def demo_agents_md(directory: Path):
     print("=" * 70)
@@ -65,7 +74,7 @@ def demo_agents_md(directory: Path):
     with demo_agents_file.open("w", encoding="utf-8") as f:
         f.write("# Project Conventions\n\n- All API endpoints must return ISO 8601 timestamps.\n- Use async def for all I/O calls.\n")
 
-    repo_mem = AgentsMdMemory(file_path=str(demo_agents_file))
+    repo_mem = AgentsMdMemory(path=str(demo_agents_file))
     print("\n1. Initial Loaded AGENTS.md:")
     print(repo_mem.load())
 
@@ -79,8 +88,8 @@ def demo_agents_md(directory: Path):
     print("\n3. Updated AGENTS.md with Pitfalls Section:")
     print(repo_mem.load())
 
-    print("\n4. Rendered System Prompt Block:")
-    print(repo_mem.get_system_prompt_block())
+    print("\n4. Loaded AGENTS.md after the update:")
+    print(repo_mem.load())
 
 async def main():
     await demo_scoped_memory()
