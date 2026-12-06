@@ -7,6 +7,7 @@ import io.github.ishharness.DurableWorkflow;
 import io.github.ishharness.IshClient;
 import io.github.ishharness.PersistenceStore;
 import io.github.ishharness.StorageConnector;
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -78,12 +79,12 @@ public final class Example02_Workflows {
         private static String key(String collection, String key) { return collection + "/" + key; }
         public JsonNode get(String collection, String key) { JsonNode row = rows.get(key(collection, key)); return row == null ? null : row.deepCopy(); }
         public void put(String collection, String key, JsonNode record) { rows.put(key(collection, key), record.deepCopy()); }
-        public synchronized boolean putIf(String collection, String key, JsonNode record, Long expectedRevision) {
+        public synchronized boolean putIfUnsigned(String collection, String key, JsonNode record, BigInteger expectedRevision) {
             String id = key(collection, key); JsonNode existing = rows.get(id);
-            if (expectedRevision == null ? existing != null : existing == null || existing.path("revision").asLong(-1) != expectedRevision) return false;
+            if (expectedRevision == null ? existing != null : existing == null || !new BigInteger(existing.path("revision").asText("-1")).equals(expectedRevision)) return false;
             rows.put(id, record.deepCopy()); return true;
         }
-        public List<JsonNode> query(String collection, JsonNode filters, String orderBy, boolean descending, Integer limit) {
+        public List<JsonNode> queryWide(String collection, JsonNode filters, String orderBy, boolean descending, BigInteger limit) {
             List<JsonNode> found = new ArrayList<>();
             rows.forEach((id, row) -> {
                 if (!id.startsWith(collection + "/")) return;
@@ -91,7 +92,8 @@ public final class Example02_Workflows {
                 while (fields.hasNext()) { var f = fields.next(); if (!row.path(f.getKey()).equals(f.getValue())) { match = false; break; } }
                 if (match) found.add(row.deepCopy());
             });
-            return limit == null ? found : found.stream().limit(limit).toList();
+            return limit == null || limit.compareTo(BigInteger.valueOf(Long.MAX_VALUE)) > 0
+                    ? found : found.stream().limit(limit.longValue()).toList();
         }
         public boolean delete(String collection, String key) { return rows.remove(key(collection, key)) != null; }
     }

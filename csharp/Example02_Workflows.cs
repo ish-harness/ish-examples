@@ -79,11 +79,12 @@ public static class Example02_Workflows
             }
             return false;
         }
-        public IReadOnlyList<JsonElement> Query(string collection, JsonElement filters, string? orderBy, bool descending, int? limit) =>
+        public IReadOnlyList<JsonElement> QueryWide(string collection, JsonElement filters, string? orderBy, bool descending, ulong? limit) =>
             _rows.Where(pair => pair.Key.StartsWith(collection + "/", StringComparison.Ordinal))
                 .Where(pair => filters.ValueKind != JsonValueKind.Object || filters.EnumerateObject().All(filter =>
                     pair.Value.TryGetProperty(filter.Name, out var actual) && actual.GetRawText() == filter.Value.GetRawText()))
-                .Take(limit ?? int.MaxValue).Select(pair => pair.Value.Clone()).ToArray();
+                .Take(limit is null ? int.MaxValue : (int)Math.Min(limit.Value, (ulong)int.MaxValue))
+                .Select(pair => pair.Value.Clone()).ToArray();
         public bool Delete(string collection, string key) => _rows.TryRemove(Key(collection, key), out _);
     }
 }

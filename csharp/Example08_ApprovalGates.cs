@@ -14,22 +14,15 @@ public static class Example08_ApprovalGates
         using var workflow = new DurableWorkflow(ish, "wf-deploy-csharp");
         using var inputDoc = JsonDocument.Parse("{\"target\":\"cluster-us-east\"}");
 
-        string? snapshotId = null;
-        try
+        var pending = await workflow.RunHostStepAsync("deploy", inputDoc.RootElement, (input, token) =>
         {
-            await workflow.RunHostStepAsync("deploy", inputDoc.RootElement, (input, token) =>
-            {
-                return Task.FromResult(input.Clone());
-            }, new HostDurableStepOptions(Position: 0, RequiresApproval: true));
-        }
-        catch (WorkflowStepApprovalRequiredException ex)
-        {
-            snapshotId = ex.SnapshotId;
-            Console.WriteLine($"Caught approval gate: Step '{ex.StepName}', Snapshot '{snapshotId}'");
-        }
+            return Task.FromResult(input.Clone());
+        }, new HostDurableStepOptions(Position: 0, RequiresApproval: true));
 
-        if (snapshotId != null)
+        if (pending.TryGetProperty("status", out var status) && status.GetString() == "pending_approval")
         {
+            var snapshotId = pending.GetProperty("snapshot_id").GetString()!;
+            Console.WriteLine($"Caught approval gate: Step 'deploy', Snapshot '{snapshotId}'");
             workflow.Approve(snapshotId);
             Console.WriteLine("Approval successfully recorded in native durability store.");
 
