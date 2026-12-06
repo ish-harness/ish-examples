@@ -1,12 +1,12 @@
 """Example 03: Progressive Disclosure Skills (agentskills.io Specification).
 
 Demonstrates:
-- 100% compliance with open agentskills.io standard (portable to Claude and Antigravity)
+- Discovery of skills in the agentskills.io format
 - Level 1: System prompt catalog with name and description
-- Level 2: On-demand instruction inspection via read_skill tool
-- Level 3: Reference files (references/checklist.md) and executable scripts (scripts/)
-- Orchestrator Pattern: How the Skill playbook guides the Agent to invoke tools,
-  delegate to subagents, access memory, and verify checklists.
+- Level 2: On-demand instruction inspection through Rust SkillCatalog operations
+- Level 3: Reference files and script resources listed by the Rust catalog
+- Shows how a caller can compose loaded instructions with tools, subagents,
+  and scoped memory without SDK-specific skill mounting behavior.
 """
 import asyncio
 from pathlib import Path
@@ -28,30 +28,31 @@ async def main():
         print(f"   - {s.name}: {s.description}")
 
     # 2. Level 1 Progressive Disclosure: Render system prompt catalog
-    print("\n2. Level 1 Catalog (Injected into agent system prompt):")
+    print("\n2. Level 1 Catalog (Rust-rendered text for caller-managed instructions):")
     print("-" * 60)
     print(registry.get_catalog_prompt())
     print("-" * 60)
 
     # 3. Level 2 Progressive Disclosure: On-demand instruction inspection
     review_skill = registry.get("code-review")
-    print(f"\n3. Level 2 Inspection (Loaded on-demand via read_skill tool):")
+    print("\n3. Level 2 Inspection (Loaded through the Rust catalog):")
     print(f"   Skill: {review_skill.name}")
-    print(f"   Instructions Preview:\n   {review_skill.read_content()[:160]}...\n")
+    print(f"   Instructions Preview:\n   {review_skill.content[:160]}...\n")
 
-    # 4. Level 3 Progressive Disclosure: References & Executable Scripts
-    refs = review_skill.list_references()
+    # 4. Level 3 Progressive Disclosure: References & Script Resources
+    refs = registry.list_files(review_skill.directory, "references")
     print(f"4. Level 3 References for '{review_skill.name}': {refs}")
     if refs:
-        content = review_skill.read_reference(refs[0])
+        content = registry.read_reference(review_skill.directory, review_skill.name, refs[0])
         print(f"   Reference Content ({refs[0]}):\n{content.strip()}\n")
 
     analyst_skill = registry.get("data-analyst")
-    scripts = analyst_skill.list_scripts()
+    scripts = registry.list_files(analyst_skill.directory, "scripts")
     print(f"   Level 3 Scripts for '{analyst_skill.name}': {scripts}")
+    print("   Scripts are listed as skill resources; this example does not execute them.")
 
-    # 5. The Orchestrator Pattern: Agent Execution Guided by the Skill Playbook
-    print("\n5. Agent Execution Guided by the Skill Playbook:")
+    # 5. Compose the loaded skill with the shared Agent inputs
+    print("\n5. Agent Setup with Explicit Instructions and Tools:")
 
     # Define Agent's tools
     @tool(name="run_static_analysis", description="Run AST analysis on source code.")
@@ -68,48 +69,50 @@ async def main():
         description="Autonomous subagent for deep security analysis.",
     )
 
-    # Define Agent's scoped memory
+    # MemoryStore remains a direct Rust-backed API. Attach its Rust-generated
+    # prompt and tools explicitly through the common Agent fields.
     memory = MemoryStore()
     memory.store("review_policy", "All pull requests must verify security invariants.")
+    active_review = registry.activate_current("code-review")
+    instructions = "\n\n".join(
+        part for part in (active_review.content, memory.get_system_prompt_block()) if part
+    )
 
-    # Agent equipped with tools, subagents, memory, and skills registry
+    # Agent equipped with explicit tools, prompt instructions, and subagents.
     agent = Agent(
         name="lead_reviewer",
-        tools=[run_static_analysis],
+        tools=[run_static_analysis, *memory.get_tools()],
         subagents=[sec_analyst],
-        memory=memory,
-        skills=registry,
-        pinned_skills=["code-review"],  # Inlines instructions or uses read_skill tool
+        instructions=instructions,
     )
 
     print(f"   Agent Name:       {agent.name}")
     print(f"   Available Skills: {[s.name for s in registry.list_skills()]}")
-    print(f"   Agent Tools:      {list(agent.primitives.keys())}")
-    print(f"   Agent Subagents:  {list(agent._subagent_map.keys())}")
+    print("   Agent configured with the explicitly supplied tools and subagent.")
 
-    # 6. Simulating execution: Agent reads skills and orchestrates tools and subagents
+    # 6. Simulating execution: SkillCatalog handles content; Agent handles tools
     print("\n6. Simulating Model Action Sequence Guided by Skill:")
+    checklist = registry.read_reference(
+        review_skill.directory, review_skill.name, "references/checklist.md"
+    )
+    print(f"   -> SkillCatalog loads Level 3 checklist:\n{checklist[:180]}...\n")
 
-    # Agent checks the skill checklist
-    skill_tool = agent.primitives["read_skill"]
-    checklist_content = await skill_tool(skill_name="code-review", file_path="references/checklist.md")
-    print(f"   -> Agent loads Level 3 checklist via read_skill:\n{checklist_content[:180]}...\n")
+    # The example invokes host callbacks directly; it does not run a model.
+    analysis_res = await run_static_analysis(file_path="src/main.py")
+    print(f"   -> Tool callback result: {analysis_res}")
 
-    # Agent runs static analysis tool
-    analysis_res = await agent.primitives["run_static_analysis"](file_path="src/main.py")
-    print(f"   -> Agent executes tool: run_static_analysis -> {analysis_res}")
+    subagent_res = await security_audit_fn("Audit src/main.py")
+    print(f"   -> Subagent callback result: {subagent_res}")
 
-    # Agent delegates security audit to subagent
-    task_tool = agent.primitives["task"]
-    subagent_res = await task_tool(subagent_name="security_analyst", prompt="Audit src/main.py")
-    print(f"   -> Agent delegates task to subagent: security_analyst -> {subagent_res}")
+    mem_res = memory.get("review_policy")
+    print(f"   -> Memory lookup result: {mem_res}")
 
-    # Agent recalls policy from memory
-    mem_res = await agent.primitives["recall_memory"]("review_policy")
-    print(f"   -> Agent checks memory: recall_memory -> {mem_res}")
+    agent.close()
+    memory.close()
+    registry.close()
 
     print("\n" + "=" * 75)
-    print("SUCCESS: Full agentskills.io standard with pure orchestrator pattern!")
+    print("SkillCatalog operations and explicit agent composition verified.")
     print("=" * 75)
 
 if __name__ == "__main__":

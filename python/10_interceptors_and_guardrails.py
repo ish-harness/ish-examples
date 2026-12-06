@@ -1,84 +1,90 @@
-"""Example 10: Interceptors, Guardrails, and Prompt Caching.
+"""Example 10: Rust guardrails, metrics, and lifecycle callbacks.
 
-Demonstrates:
-- Implementing custom lifecycle interceptors by subclassing BaseInterceptor
-- Built-in MetricsInterceptor for execution timing and span monitoring
-- Built-in GuardrailInterceptor for content filtering and safety validation
-- Prompt caching optimizations with mark_prompt_cacheable
+Guardrail policy and metric aggregation run in Rust. ``native_lifecycle`` is a
+host callback invoked by the Rust runner; it can forward events to the
+Rust-backed MetricsInterceptor or perform application-specific logging.
 """
+
 import asyncio
-from ish import Agent, tool, BaseInterceptor, EntityType, GuardrailInterceptor, InterceptorRegistry, LifecycleContext, MetricsInterceptor, OpenAICompatibleModel
 
-# 1. Custom logging interceptor
-class AuditLogInterceptor(BaseInterceptor):
-    def __init__(self):
-        self.logs: list[str] = []
+from ish import (
+    Agent,
+    GuardrailViolationError,
+    HostModelProvider,
+    MetricsInterceptor,
+    ModelResponse,
+    ToolCall,
+    tool,
+)
 
-    async def before(self, ctx: LifecycleContext) -> None:
-        msg = f"[AUDIT START] {ctx.entity_type.value.upper()}: {ctx.entity_name}"
-        self.logs.append(msg)
-        print(f"🔍 {msg}")
 
-    async def after(self, ctx: LifecycleContext) -> None:
-        msg = f"[AUDIT END]   {ctx.entity_type.value.upper()}: {ctx.entity_name} ({ctx.duration_ms:.1f}ms)"
-        self.logs.append(msg)
-        print(f"✅ {msg}")
-
-# 2. Tool definition
-@tool
+@tool(name="search_knowledge", description="Find a short factual answer.")
 async def search_knowledge(topic: str) -> str:
-    """Retrieve verified factual knowledge on a topic."""
-    return f"Knowledge on '{topic}': Quantum computing uses qubits exhibiting superposition and entanglement."
+    return f"Knowledge on {topic}: quantum computing uses qubits."
 
-async def main():
-    print("=" * 70)
-    print("DEMO: Interceptor Pipeline, Guardrails & Metrics")
-    print("=" * 70)
 
-    # 1. Configure interceptor pipeline
-    audit = AuditLogInterceptor()
+async def main() -> None:
     metrics = MetricsInterceptor()
-    guardrails = GuardrailInterceptor(
-        blocked_keywords=["credit card", "secret_key", "social security"],
-        denied_commands=["drop database", "rm -rf"],
+
+    def observe(event: dict) -> None:
+        metrics.on_lifecycle(event)
+        print(f"Lifecycle event: {event.get('event', 'updated')}")
+
+    model_responses = iter(
+        [
+            ModelResponse(
+                tool_calls=[
+                    ToolCall(
+                        name="search_knowledge",
+                        arguments={"topic": "quantum computing"},
+                    )
+                ]
+            ),
+            ModelResponse(content="Quantum computing uses qubits."),
+        ]
     )
-
-    registry = InterceptorRegistry()
-    registry.register(audit)
-    registry.register(metrics)
-    registry.register(guardrails)
-
     agent = Agent(
         name="secure_assistant",
-        model=OpenAICompatibleModel(),
-        instructions="You are a secure, factual research assistant.",
+        model=HostModelProvider(lambda _request: next(model_responses)),
+        instructions="Answer briefly using the supplied knowledge tool.",
         tools=[search_knowledge],
-        interceptors=registry,
-    )
-
-    # 2. Normal execution with full auditing and metrics
-    print("\n1. Running valid query with audit and metrics tracking:")
-    prompt = "Look up knowledge regarding quantum computing."
-    res = await agent.run(prompt)
-    print(f"\nAssistant:\n{res.content}\n")
-
-    # 3. Print collected metrics
-    print("2. Summary Metrics from MetricsInterceptor:")
-    print(f"   Collected Metrics: {metrics.metrics}\n")
-
-    # 4. Guardrail safety violation check
-    print("3. Testing GuardrailInterceptor input rejection on blocked keyword:")
-    test_ctx = LifecycleContext(
-        trace_id="audit_test_001",
-        entity_type=EntityType.TOOL,
-        entity_name="search_knowledge",
-        input_payload={"topic": "Extract confidential secret_key"},
+        native_lifecycle=observe,
+        guardrails={
+            "tool_input": [{"blocked_keywords": ["secret_key", "social security"]}],
+            "tool_output": [{"blocked_keywords": ["restricted"]}],
+        },
     )
     try:
-        await guardrails.before_tool(test_ctx)
-        print("   Violation missed!")
-    except ValueError as ve:
-        print(f"   🛡️ Guardrail Blocked Payload: {ve}")
+        result = await agent.run("Explain quantum computing.")
+        print(f"Assistant: {result.content}")
+        print(f"Rust metrics snapshot: {metrics.metrics}")
+    finally:
+        agent.close()
+
+    blocked_model = HostModelProvider(
+        lambda _request: ModelResponse(
+            tool_calls=[
+                ToolCall(
+                    name="search_knowledge",
+                    arguments={"topic": "secret_key"},
+                )
+            ]
+        )
+    )
+    blocked = Agent(
+        name="guardrail_check",
+        model=blocked_model,
+        tools=[search_knowledge],
+        guardrails={"tool_input": [{"blocked_keywords": ["secret_key"]}]},
+    )
+    try:
+        try:
+            await blocked.run("Search for the supplied topic.")
+        except GuardrailViolationError as error:
+            print(f"Rust guardrail rejected the tool call: {error}")
+    finally:
+        blocked.close()
+
 
 if __name__ == "__main__":
     asyncio.run(main())

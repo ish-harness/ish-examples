@@ -7,7 +7,8 @@ Demonstrates:
 - Replay execution without re-running completed steps
 """
 import asyncio
-import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Lock
 from ish import workflow, step, SQLiteLogger, ConnectorPersistence, DurableWorkflow, Condition
 
@@ -31,10 +32,6 @@ async def generate_report(profile: dict) -> str:
     call_count["generate_report"] += 1
     print(f"  [Step 3] Executing generate_report({profile['user_id']}) -> invocation #{call_count['generate_report']}")
     return f"Report for {profile['name']} ({profile['role']}): Verified {profile['verified']} on projects {profile['projects']}."
-
-# Compose steps into a durable workflow with custom SQLite persistence
-persistence = SQLiteLogger(db_path="workflow_demo.db")
-
 
 class MemoryConnector:
     """Example host storage adapter; Rust retains WAL and workflow semantics."""
@@ -115,17 +112,13 @@ async def run_control_flow_example():
     await workflow.close()
     await store.close()
 
-@workflow(name="user_onboarding_pipeline", persistence=persistence)
-async def onboarding_pipeline(user_id: str) -> str:
-    user = await fetch_user(user_id)
-    profile = await enrich_profile(user)
-    report = await generate_report(profile)
-    return report
-
-async def main():
-    db_path = "workflow_demo.db"
-    if os.path.exists(db_path):
-        os.remove(db_path)
+async def run_onboarding(persistence: SQLiteLogger):
+    @workflow(name="user_onboarding_pipeline", persistence=persistence)
+    async def onboarding_pipeline(user_id: str) -> str:
+        user = await fetch_user(user_id)
+        profile = await enrich_profile(user)
+        report = await generate_report(profile)
+        return report
 
     workflow_id = "wf_onboarding_ada_001"
     print("=" * 70)
@@ -148,14 +141,15 @@ async def main():
     print(f"\nResult Run 2 (Replayed):\n{result_run2}\n")
     print(f"Step Invocations after replay (Notice NO new step runs!): {call_count}")
 
-    await run_control_flow_example()
+async def main():
+    with TemporaryDirectory(prefix="ish-workflow-demo-") as directory:
+        persistence = SQLiteLogger(db_path=str(Path(directory) / "workflow.db"))
+        try:
+            await run_onboarding(persistence)
+        finally:
+            await persistence.close()
 
-    if os.path.exists(db_path):
-        os.remove(db_path)
-    if os.path.exists(f"{db_path}-wal"):
-        os.remove(f"{db_path}-wal")
-    if os.path.exists(f"{db_path}-shm"):
-        os.remove(f"{db_path}-shm")
+    await run_control_flow_example()
 
 if __name__ == "__main__":
     asyncio.run(main())
