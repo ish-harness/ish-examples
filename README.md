@@ -1,6 +1,8 @@
-# ISH Harness Polyglot Examples
+# ISH Examples — Isolated State Harness SDK Examples
 
-This directory contains standalone, runnable examples demonstrating the **Isolated State Harness (`ish`)** across all supported languages: **Rust**, **Python**, **TypeScript**, **C#**, **Java**, and **Go**.
+This repository contains standalone, runnable examples for **ISH (Isolated State Harness)** across all six supported languages: **Rust**, **Python**, **TypeScript**, **Go**, **C#**, and **Java**. ISH is a Rust-powered runtime for tool-using AI agents and durable workflows.
+
+Start with the [official ISH documentation](https://ish-harness.github.io/), install the shared runtime from the [ish-harness repository](https://github.com/ish-harness/ish-harness), or explore the [ish-code CLI](https://github.com/ish-harness/ish-code). Benchmark methodology and saved measurements are in [ish-benchmarks](https://github.com/ish-harness/ish-benchmarks).
 
 The SDKs use the shared **Rust workspace runtime** through Rust APIs and the versioned C ABI. These examples use each SDK's public APIs and host-language adapters.
 
