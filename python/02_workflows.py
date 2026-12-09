@@ -1,7 +1,7 @@
 """Example 02: Durable Workflows with Step Memoization and Retries.
 
 Demonstrates:
-- Multi-step durable workflows using @workflow and @step
+- Multi-step durable workflows using DurableWorkflow and @step
 - Automatic step memoization (cached step execution from SQLite WAL)
 - Automatic retry on transient failures with exponential backoff
 - Replay execution without re-running completed steps
@@ -10,28 +10,30 @@ import asyncio
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
-from ish import workflow, step, SQLiteLogger, ConnectorPersistence, DurableWorkflow, Condition
+from ish import step, SQLiteLogger, ConnectorPersistence, DurableWorkflow, Condition
 
 # Define durable workflow steps
 call_count = {"fetch_user": 0, "enrich_profile": 0, "generate_report": 0}
 
+# Sequence steps receive the workflow state dict and return the next state.
 @step(retries=3, backoff_seconds=0.1)
-async def fetch_user(user_id: str) -> dict:
+async def fetch_user(state: dict) -> dict:
     call_count["fetch_user"] += 1
-    print(f"  [Step 1] Executing fetch_user({user_id}) -> invocation #{call_count['fetch_user']}")
-    return {"user_id": user_id, "name": "Ada Lovelace", "role": "Mathematician"}
+    print(f"  [Step 1] Executing fetch_user({state['user_id']}) -> invocation #{call_count['fetch_user']}")
+    return {**state, "name": "Ada Lovelace", "role": "Mathematician"}
 
 @step(retries=2, backoff_seconds=0.1)
-async def enrich_profile(user: dict) -> dict:
+async def enrich_profile(state: dict) -> dict:
     call_count["enrich_profile"] += 1
-    print(f"  [Step 2] Executing enrich_profile({user['user_id']}) -> invocation #{call_count['enrich_profile']}")
-    return {**user, "projects": ["Analytical Engine", "First Algorithm"], "verified": True}
+    print(f"  [Step 2] Executing enrich_profile({state['user_id']}) -> invocation #{call_count['enrich_profile']}")
+    return {**state, "projects": ["Analytical Engine", "First Algorithm"], "verified": True}
 
 @step
-async def generate_report(profile: dict) -> str:
+async def generate_report(state: dict) -> dict:
     call_count["generate_report"] += 1
-    print(f"  [Step 3] Executing generate_report({profile['user_id']}) -> invocation #{call_count['generate_report']}")
-    return f"Report for {profile['name']} ({profile['role']}): Verified {profile['verified']} on projects {profile['projects']}."
+    print(f"  [Step 3] Executing generate_report({state['user_id']}) -> invocation #{call_count['generate_report']}")
+    report = f"Report for {state['name']} ({state['role']}): Verified {state['verified']} on projects {state['projects']}."
+    return {**state, "report": report}
 
 class MemoryConnector:
     """Example host storage adapter; Rust retains WAL and workflow semantics."""
@@ -113,32 +115,32 @@ async def run_control_flow_example():
     await store.close()
 
 async def run_onboarding(persistence: SQLiteLogger):
-    @workflow(name="user_onboarding_pipeline", persistence=persistence)
-    async def onboarding_pipeline(user_id: str) -> str:
-        user = await fetch_user(user_id)
-        profile = await enrich_profile(user)
-        report = await generate_report(profile)
-        return report
+    # Rust runs the steps in order, feeding each output into the next step.
+    onboarding_pipeline = DurableWorkflow(
+        [fetch_user, enrich_profile, generate_report],
+        name="user_onboarding_pipeline",
+        persistence=persistence,
+    )
 
     workflow_id = "wf_onboarding_ada_001"
     print("=" * 70)
     print("RUN 1: Initial execution (all steps execute and persist snapshots)")
     print("=" * 70)
     result_run1 = await onboarding_pipeline.run(
-        "usr_ada",
+        {"user_id": "usr_ada"},
         workflow_id=workflow_id,
     )
-    print(f"\nResult Run 1:\n{result_run1}\n")
+    print(f"\nResult Run 1:\n{result_run1['report']}\n")
     print(f"Step Invocations: {call_count}\n")
 
     print("=" * 70)
     print("RUN 2: Replay execution (all steps are memoized and loaded from WAL)")
     print("=" * 70)
     result_run2 = await onboarding_pipeline.run(
-        "usr_ada",
+        {"user_id": "usr_ada"},
         workflow_id=workflow_id,
     )
-    print(f"\nResult Run 2 (Replayed):\n{result_run2}\n")
+    print(f"\nResult Run 2 (Replayed):\n{result_run2['report']}\n")
     print(f"Step Invocations after replay (Notice NO new step runs!): {call_count}")
 
 async def main():

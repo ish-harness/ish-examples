@@ -4,12 +4,12 @@ Demonstrates:
 - Guarding destructive actions using @tool(requires_approval=True)
 - Intercepting execution with ApprovalRequired exception
 - Inspecting the persisted state snapshot in SQLite WAL
-- Resuming execution with agent.resume(snapshot_id=..., approved=True/False)
+- Re-running with the approved action passed as approved_actions=[...]
 """
 import asyncio
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from ish import Agent, tool, ApprovalRequired, MockModel, ModelResponse, SQLiteLogger, ToolCall
+from ish import Agent, tool, ApprovalRequired, HostModelProvider, ModelResponse, SQLiteLogger, ToolCall
 
 # 1. Define sensitive tools that require manual approval
 @tool
@@ -22,15 +22,19 @@ async def restart_cluster(cluster_name: str, force: bool = False) -> str:
     """Restart a database cluster."""
     return f"Simulated restart of '{cluster_name}' with force={force}."
 
+RESTART_CALL = ToolCall(name="restart_cluster", arguments={"cluster_name": "production-db"})
+
 async def demo_approval(persistence: SQLiteLogger):
+    # Scripted host model so the example runs offline. The approved re-run asks
+    # for the same tool call again, then answers once the tool has run.
+    replies = iter([
+        ModelResponse(tool_calls=[RESTART_CALL]),
+        ModelResponse(tool_calls=[RESTART_CALL]),
+        ModelResponse(content="The simulated restart is complete."),
+    ])
     agent = Agent(
         name="ops_controller",
-        model=MockModel([
-            ModelResponse(tool_calls=[
-                ToolCall(name="restart_cluster", arguments={"cluster_name": "production-db"}),
-            ]),
-            ModelResponse(content="The simulated restart is complete."),
-        ]),
+        model=HostModelProvider(lambda _request: next(replies)),
         instructions="You are an operations assistant. Always call tools immediately without asking for user confirmation in text.",
         tools=[list_services, restart_cluster],
         persistence=persistence,
@@ -69,14 +73,13 @@ async def demo_approval(persistence: SQLiteLogger):
             print(f"   Step Index: {snap['step_index']}")
             print()
 
-        # 3. Resume with Human Approval
+        # 3. Re-run with the exact action a human approved
         print("=" * 70)
-        print("RESUMING EXECUTION (approved=True)")
+        print("RE-RUNNING WITH THE APPROVED ACTION")
         print("=" * 70)
-        res = await agent.resume(
-            snapshot_id=saved_snapshot_id,
-            approved=True,
-            feedback="Cluster restart authorized by Site Reliability Engineering.",
+        res = await agent.run(
+            prompt,
+            approved_actions=[{"name": RESTART_CALL.name, "arguments": RESTART_CALL.arguments}],
         )
         print(f"\nFinal Assistant Response:\n{res.content}")
         print(f"Total duration: {res.duration_ms:.1f}ms")
