@@ -10,15 +10,18 @@ public static class Example04_McpTools
     {
         Console.WriteLine("=== [04] ISH C# Model Context Protocol (MCP) Serialization ===");
         using var ish = new IshClient(NativeHelper.ResolveLibraryPath());
-        var mcp = new McpProtocol(ish);
+        var request = ish.McpClientRequest(new McpClientRequestRequest
+        {
+            Id = 1, Method = "initialize", Params = new { capabilities = new { } },
+        });
+        Console.WriteLine($"MCP Client Request: id={request.Id}, method={request.Method}");
 
-        using var idDoc = JsonDocument.Parse("1");
-        using var paramsDoc = JsonDocument.Parse("{\"capabilities\":{}}");
-        var request = mcp.ClientRequest(idDoc.RootElement, "initialize", paramsDoc.RootElement);
-        Console.WriteLine($"MCP Client Request: id={request.GetProperty("id")}, method={request.GetProperty("method")}");
-
-        var toolResult = mcp.CompleteTool(idDoc.RootElement, "Tax calculated: $12.38 (8.25% on $150.00)");
-        var text = mcp.ToolText(toolResult.GetProperty("result"));
+        var toolResult = ish.McpServerCompleteTool(new McpServerCompleteToolRequest
+        {
+            Id = 1, Text = "Tax calculated: $12.38 (8.25% on $150.00)",
+        });
+        // McpServerCompleteToolResponse declares no members; the JSON-RPC envelope is in Extra.
+        var text = ish.McpClientToolText(new McpClientToolTextRequest { Result = toolResult.Extra!["result"] }).Text;
         Console.WriteLine($"MCP Tool Result Text: {text}");
     }
 }
