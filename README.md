@@ -223,6 +223,6 @@ export ISH_NATIVE_LIBRARY="/absolute/path/to/libish_core.dylib"
 
 ## Control plane
 
-Every SDK can start the optional ISH control plane (an HTTP/SSE service) in-process through `ControlPlaneServer`. It needs an admin API key, passed as an option or through `ISH_ADMIN_API_KEY`.
+Every SDK can start the optional ISH control plane (an HTTP/SSE service) in-process through `ControlPlaneServer`. It uses the admin API key you pass as an option or through `ISH_ADMIN_API_KEY`; with neither set, it generates one and exposes it on the server object (for example `server.admin_api_key` in Python).
 
 See the [ish-harness README](https://github.com/ish-harness/ish-harness#control-plane-ish-server) for a snippet in each language.
