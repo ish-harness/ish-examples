@@ -14,14 +14,14 @@ public static class Example07_SandboxedFilesystem
         Directory.CreateDirectory(tempDir);
         try
         {
-            using var sandbox = new Sandbox(ish, tempDir);
-            sandbox.WriteFile("appsettings.json", "{\"Logging\": {\"LogLevel\": {\"Default\": \"Information\"}}}");
-            var content = sandbox.ReadFile("appsettings.json");
+            using var sandbox = new Sandbox(ish, new SandboxCreateRequest { RootDir = tempDir });
+            sandbox.WriteFile(new SandboxWriteFileRequest { Path = "appsettings.json", Content = "{\"Logging\": {\"LogLevel\": {\"Default\": \"Information\"}}}" });
+            var content = sandbox.ReadFile(new SandboxReadFileRequest { Path = "appsettings.json" });
             Console.WriteLine($"Sandbox written & read: {content.Trim()}");
 
             try
             {
-                sandbox.ReadFile("../../etc/passwd");
+                sandbox.ReadFile(new SandboxReadFileRequest { Path = "../../etc/passwd" });
                 Console.WriteLine("WARNING: Traversal allowed!");
             }
             catch (Exception ex)

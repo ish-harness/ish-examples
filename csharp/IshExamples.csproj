@@ -8,7 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\ish-harness\sdks\csharp\Ish.csproj" />
+    <ProjectReference Include="..\..\ish-harness\sdks\csharp\Ish.Harness.csproj" />
   </ItemGroup>
 
 </Project>

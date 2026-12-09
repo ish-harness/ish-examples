@@ -11,13 +11,13 @@ public static class Example06_Memory
         using var ish = new IshClient(NativeHelper.ResolveLibraryPath());
         using var memory = new MemoryStore(ish);
 
-        memory.Store("db_host", "prod-cluster.internal:5432", "global");
-        memory.Store("preferred_lang", "C# / .NET 10", "user");
+        memory.Store(new MemoryStoreRequest { Key = "db_host", Content = "prod-cluster.internal:5432", Scope = "global" });
+        memory.Store(new MemoryStoreRequest { Key = "preferred_lang", Content = "C# / .NET 10", Scope = "user" });
 
-        var dbHost = memory.Get("db_host", "global");
+        var dbHost = memory.Get(new MemoryGetRequest { Key = "db_host", Scope = "global" });
         Console.WriteLine($"Retrieved memory: global:db_host = '{dbHost}'");
 
-        var search = memory.Search("cluster");
-        Console.WriteLine($"Search results count: {search.Entries.Count}");
+        var search = memory.Search(new MemorySearchRequest { Query = "cluster" });
+        Console.WriteLine($"Search results count: {search.Results.Count}");
     }
 }

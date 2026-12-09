@@ -9,17 +9,17 @@ public static class Example10_InterceptorsAndGuardrails
     {
         Console.WriteLine("=== [10] ISH C# Guardrails, Security & Metrics ===");
         using var ish = new IshClient(NativeHelper.ResolveLibraryPath());
-        using var checker = new GuardrailChecker(ish, ["rm -rf", "drop database"], ["API_SECRET_KEY"]);
-        var safe = checker.Check("SELECT * FROM Orders;");
+        using var checker = ish.GuardrailCreateHandle(new GuardrailCreateRequest { DeniedCommands = ["rm -rf", "drop database"], BlockedKeywords = ["API_SECRET_KEY"] });
+        var safe = checker.Check(new GuardrailCheckRequest { Payload = "SELECT * FROM Orders;" }).Violation;
         Console.WriteLine($"Checking safe query: {(safe == null ? "SAFE" : "VIOLATION")}");
 
-        var danger = checker.Check("rm -rf /data");
-        Console.WriteLine($"Checking dangerous command: {danger?.GetProperty("message").GetString()}");
+        var danger = checker.Check(new GuardrailCheckRequest { Payload = "rm -rf /data" }).Violation;
+        Console.WriteLine($"Checking dangerous command: {danger?.Message}");
 
-        using var metrics = new Metrics(ish);
-        metrics.RecordCall("tool", 15.5);
-        metrics.RecordCall("agent", 102.3);
+        using var metrics = ish.MetricsCreateHandle(new MetricsCreateRequest());
+        metrics.RecordCall(new MetricsRecordCallRequest { EntityType = "tool", DurationMs = 15.5 });
+        metrics.RecordCall(new MetricsRecordCallRequest { EntityType = "agent", DurationMs = 102.3 });
         var snap = metrics.Snapshot();
-        Console.WriteLine($"Metrics recorded: {snap.GetProperty("total_duration_ms").GetDouble()} ms total.");
+        Console.WriteLine($"Metrics recorded: {snap.TotalDurationMs} ms total.");
     }
 }

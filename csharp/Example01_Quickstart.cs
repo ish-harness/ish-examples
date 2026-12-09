@@ -13,13 +13,13 @@ public static class Example01_Quickstart
         Console.WriteLine($"Connected to ISH Native Core (ABI: {ish.AbiVersion})");
 
         using var context = new ContextStore(ish);
-        context.Set("mission_objective", "Analyze quarterly energy consumption patterns");
-        context.Set("status_flag", "READY_FOR_EVALUATION");
+        context.Set(new ContextSetRequest { Key = "mission_objective", Value = "Analyze quarterly energy consumption patterns" });
+        context.Set(new ContextSetRequest { Key = "status_flag", Value = "READY_FOR_EVALUATION" });
 
         var formattedList = context.ListFormatted();
         Console.WriteLine("\nActive Blackboard Entries:\n" + formattedList);
 
-        var tools = context.AgentTools("analyst");
+        var tools = AgentTool.FromDescriptors(context.AgentTools(new ContextAgentToolsRequest { AgentName = "analyst" }));
         Console.WriteLine($"Exported {tools.Count} native progressive context tools for LLM reasoning.");
     }
 }

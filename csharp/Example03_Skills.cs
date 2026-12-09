@@ -32,9 +32,9 @@ public static class Example03_Skills
 
         if (skillsPath is not null)
         {
-            var res = catalog.AddSearchPath(skillsPath);
+            var res = catalog.AddSearchPath(new SkillsAddSearchPathRequest { Path = skillsPath });
             Console.WriteLine($"Loaded skills ({res.Loaded.Count}): {string.Join(", ", res.Loaded)}");
-            var prompt = catalog.GetCatalogPrompt(5);
+            var prompt = catalog.GetCatalogPrompt(new SkillsPromptRequest { MaxItems = 5 });
             Console.WriteLine($"Catalog prompt preview: \"{prompt[..Math.Min(80, prompt.Length)]}...\"");
         }
     }
