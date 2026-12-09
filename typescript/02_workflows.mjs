@@ -70,7 +70,7 @@ async function main() {
     const order = await workflow.runHostStep("validate_order", { order_id: "ORD-9421", amount: 249.99 }, async (input) => {
       console.log(` -> Executing validation logic for order ${input.order_id}...`);
       return { ...input, validated: true, timestamp: Date.now() };
-    });
+    }, { position: 0 });
     console.log("Validation output:", order);
 
     // Step 2: Compute inventory reservation (Operation Step or Host Step)
@@ -78,7 +78,7 @@ async function main() {
     const inventory = await workflow.runHostStep("reserve_inventory", { sku: "SKU-PRO-42", qty: 1 }, async (input) => {
       console.log(` -> Reserving ${input.qty} unit(s) of ${input.sku}...`);
       return { sku: input.sku, reserved: true, location: "warehouse-east-1" };
-    });
+    }, { position: 1 });
     console.log("Inventory output:", inventory);
 
     // Step 3: Inspect steps recorded in WAL
