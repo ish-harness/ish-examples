@@ -1,5 +1,7 @@
 package io.github.ishharness.examples;
 
+import io.github.ishharness.ContextAgentToolsRequest;
+import io.github.ishharness.ContextSetRequest;
 import io.github.ishharness.ContextStore;
 import io.github.ishharness.IshClient;
 import java.nio.file.Path;
@@ -14,15 +16,15 @@ public final class Quickstart {
 
             // 1. Universal Blackboard Working Memory
             System.out.println("\n[1] Initializing Universal Blackboard working state...");
-            try (ContextStore context = new ContextStore(ish)) {
-                context.set("user_role", "Data Platform Engineer");
-                context.set("active_cluster", "us-east-1.prod.analytics");
+            try (ContextStore context = new ContextStore(ish.ops())) {
+                context.set(ContextSetRequest.builder().key("user_role").value("Data Platform Engineer").build());
+                context.set(ContextSetRequest.builder().key("active_cluster").value("us-east-1.prod.analytics").build());
 
                 String formatted = context.listFormatted();
                 System.out.println("Active Blackboard Entries:\n" + formatted);
 
                 // 2. Export progressive context tools
-                var agentTools = context.agentTools("engineer");
+                var agentTools = context.agentTools(ContextAgentToolsRequest.builder().agentName("engineer").build());
                 System.out.println("\n[2] Exported " + agentTools.size() + " native progressive tools for LLM reasoning.");
             }
 

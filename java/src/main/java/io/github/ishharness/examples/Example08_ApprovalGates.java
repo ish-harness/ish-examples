@@ -1,33 +1,44 @@
 package io.github.ishharness.examples;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import io.github.ishharness.DurableWorkflow;
 import io.github.ishharness.IshClient;
+import io.github.ishharness.Ops;
+import io.github.ishharness.PersistenceStore;
+import io.github.ishharness.WorkflowApproveRequest;
+import io.github.ishharness.WorkflowCallbackStepRunRequest;
+import io.github.ishharness.WorkflowCallbackStepRunResponse;
+import io.github.ishharness.WorkflowStepCancellationToken;
 import java.nio.file.Path;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 
 public final class Example08_ApprovalGates {
-    private static final ObjectMapper MAPPER = new ObjectMapper();
-
     public static void main(String[] args) throws Exception {
         Path library = NativeHelper.resolveLibrary(args);
         try (IshClient ish = new IshClient(library);
-             DurableWorkflow workflow = new DurableWorkflow(ish, "wf-deploy-java")) {
+             PersistenceStore store = new PersistenceStore(ish.ops())) {
             System.out.println("=== [08] ISH Java Durable Approval Gates & Resumption ===");
-            JsonNode input = MAPPER.readTree("{\"target\":\"cluster-us-east\"}");
+            Ops ops = ish.ops();
+            var step = WorkflowCallbackStepRunRequest.builder()
+                    .handle(store.handle()).workflowId("wf-deploy-java").stepName("deploy")
+                    .input(Map.of("target", "cluster-us-east"))
+                    .position(0L).requiresApproval(true).retries(0L).backoffSeconds(0.5).backoffFactor(2.0)
+                    .build();
 
-            JsonNode pending = workflow.runHostStepSync("deploy", input, node -> node,
-                    new DurableWorkflow.HostStepOptions(0, null, true, 0, 0.5, 2.0));
-            if (pending.path("status").asText().equals("pending_approval")) {
-                String snapshotId = pending.path("snapshot_id").asText();
+            WorkflowCallbackStepRunResponse pending = runDeploy(ish, step);
+            if ("pending_approval".equals(pending.status())) {
+                String snapshotId = pending.snapshotId();
                 System.out.println("Caught approval gate: Step 'deploy', Snapshot '" + snapshotId + "'");
-                workflow.approve(snapshotId);
+                ops.workflowApprove(WorkflowApproveRequest.builder().handle(store.handle()).snapshotId(snapshotId).build());
                 System.out.println("Approval successfully recorded in native durability store.");
 
-                workflow.runHostStepSync("deploy", input, node -> node,
-                        new DurableWorkflow.HostStepOptions(0, null, true, 0, 0.5, 2.0));
+                runDeploy(ish, step);
                 System.out.println("Step resumed after approval successfully!");
             }
         }
+    }
+
+    private static WorkflowCallbackStepRunResponse runDeploy(IshClient ish, WorkflowCallbackStepRunRequest step) {
+        return ish.runWorkflowStepAsync(step, (input, cancel) -> CompletableFuture.completedFuture(input),
+                new WorkflowStepCancellationToken()).toCompletableFuture().join();
     }
 }
