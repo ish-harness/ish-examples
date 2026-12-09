@@ -3,12 +3,12 @@
  *
  * Demonstrates:
  * 1. Guarding sensitive/destructive workflow operations with requiresApproval
- * 2. Catching WorkflowStepApprovalRequiredError with snapshotId
+ * 2. Reading the pending_approval result and its snapshot_id
  * 3. Inspecting checkpointed state
  * 4. Approving and resuming execution with fixed stepKey / position
  */
 
-import { IshClient, DurableWorkflow, WorkflowStepApprovalRequiredError } from "ish-harness";
+import { IshClient, DurableWorkflow } from "ish-harness";
 
 async function main() {
   console.log("=== ISH TypeScript Approval Gates & Resumption ===");
@@ -30,22 +30,18 @@ async function main() {
     // Step 2: Destructive / Sensitive step requiring approval
     console.log("\n2. Executing gate-protected step: 'deploy_to_production' (requires approval)...");
     let caughtSnapshotId = "";
-    try {
-      await workflow.runHostStep(
-        "deploy_to_production",
-        { env: "production", target: "prod-cluster-us-east" },
-        (input) => ({ deployed: true, target: input.target }),
-        { position: 1, requiresApproval: true }
-      );
+    const pending = await workflow.runHostStep(
+      "deploy_to_production",
+      { env: "production", target: "prod-cluster-us-east" },
+      (input) => ({ deployed: true, target: input.target }),
+      { position: 1, requiresApproval: true }
+    );
+    if (pending.status === "pending_approval") {
+      console.log(`   [GATE BLOCKED] Approval Required!`);
+      console.log(`   Step: deploy_to_production, Snapshot: ${pending.snapshot_id}`);
+      caughtSnapshotId = pending.snapshot_id;
+    } else {
       console.log("Unexpected: Step executed without approval.");
-    } catch (err) {
-      if (err instanceof WorkflowStepApprovalRequiredError) {
-        console.log(`   [GATE BLOCKED] Approval Required!`);
-        console.log(`   Step: ${err.stepName}, Snapshot: ${err.snapshotId}`);
-        caughtSnapshotId = err.snapshotId;
-      } else {
-        throw err;
-      }
     }
 
     // Step 3: Human Reviewer grants approval
