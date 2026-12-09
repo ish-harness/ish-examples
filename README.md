@@ -1,85 +1,138 @@
-# ISH Examples — Isolated State Harness SDK Examples
+# ISH Examples
 
-This repository contains standalone, runnable examples for **ISH (Isolated State Harness)** across all six supported languages: **Rust**, **Python**, **TypeScript**, **Go**, **C#**, and **Java**. ISH is a Rust-powered runtime for tool-using AI agents and durable workflows.
+Standalone, runnable examples for **ISH (Isolated State Harness)** in all six supported languages: Rust, Python, TypeScript, Go, C#, and Java.
 
-Start with the [official ISH documentation](https://ish-harness.github.io/), install the shared runtime from the [ish-harness repository](https://github.com/ish-harness/ish-harness), or explore the [ish-code CLI](https://github.com/ish-harness/ish-code). Benchmark methodology and saved measurements are in [ish-benchmarks](https://github.com/ish-harness/ish-benchmarks).
+ISH is a Rust-powered runtime for tool-using AI agents and durable workflows. Every SDK calls the same Rust runtime through Rust APIs or the versioned C ABI. These examples use only each SDK's public API.
 
-The SDKs use the shared **Rust workspace runtime** through Rust APIs and the versioned C ABI. These examples use each SDK's public APIs and host-language adapters.
+## Links
+
+- [ISH documentation](https://ish-harness.github.io/)
+- [ish-harness](https://github.com/ish-harness/ish-harness): the runtime and SDKs
+- [ish-code](https://github.com/ish-harness/ish-code): the CLI coding agent
+- [ish-benchmarks](https://github.com/ish-harness/ish-benchmarks): benchmark methods and results
 
 ---
 
-## Example Coverage Matrix
+## Example coverage
 
-Each language has a standalone example for each listed topic. The examples use
-idiomatic SDK APIs, so their surrounding code and optional details can differ.
+Each language has one standalone example per topic. The code is idiomatic for each SDK, so details differ between languages.
 
-| Example Pattern | Rust (`rust/src/examples/`) | Python (`python/`) | TypeScript (`typescript/`) | C# (`csharp/`) | Java (package path) | Go (`go/`) |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **01. Quickstart & Context** | `example01_quickstart.rs` | `01_quickstart.py` | `01_quickstart.mjs` | `Example01_Quickstart.cs` | `Example01_Quickstart.java` | `example01_quickstart.go` |
-| **02. Durable Workflows** | `example02_workflows.rs` | `02_workflows.py` | `02_workflows.mjs` | `Example02_Workflows.cs` | `Example02_Workflows.java` | `example02_workflows.go` |
-| **03. Progressive Skills** | `example03_skills.rs` | `03_skills.py` | `03_skills.mjs` | `Example03_Skills.cs` | `Example03_Skills.java` | `example03_skills.go` |
-| **04. Model Context Protocol (MCP)** | `example04_mcp_tools.rs` | `04_mcp_tools.py` | `04_mcp_tools.mjs` | `Example04_McpTools.cs` | `Example04_McpTools.java` | `example04_mcp_tools.go` |
-| **05. Subagent Task Preparation** | `example05_subagents.rs` | `05_subagents.py` | `05_subagents.mjs` | `Example05_Subagents.cs` | `Example05_Subagents.java` | `example05_subagents.go` |
-| **06. Scoped Memory & AGENTS.md** | `example06_memory.rs` | `06_memory.py` | `06_memory.mjs` | `Example06_Memory.cs` | `Example06_Memory.java` | `example06_memory.go` |
-| **07. Sandboxed Virtual Filesystem** | `example07_sandboxed_filesystem.rs` | `07_sandboxed_filesystem.py` | `07_sandboxed_filesystem.mjs` | `Example07_SandboxedFilesystem.cs` | `Example07_SandboxedFilesystem.java` | `example07_sandboxed_filesystem.go` |
-| **08. Interactive Approval Gates** | `example08_approval_gates.rs` | `08_approval_gates.py` | `08_approval_gates.mjs` | `Example08_ApprovalGates.cs` | `Example08_ApprovalGates.java` | `example08_approval_gates.go` |
-| **09. Streaming & Server Policy** | `example09_streaming_and_server.rs` | `09_streaming_and_server.py` | `09_streaming_and_server.mjs` | `Example09_StreamingAndServer.cs` | `Example09_StreamingAndServer.java` | `example09_streaming_and_server.go` |
-| **10. Lifecycle Callbacks, Guardrails & Metrics** | `example10_interceptors_and_guardrails.rs` | `10_interceptors_and_guardrails.py` | `10_interceptors_and_guardrails.mjs` | `Example10_InterceptorsAndGuardrails.cs` | `Example10_InterceptorsAndGuardrails.java` | `example10_interceptors_and_guardrails.go` |
-| **11. Sandboxed Workspace Editing** | `example11_cli_coding_agent.rs` | `11_cli_coding_agent.py` | `11_cli_coding_agent.mjs` | `Example11_CliCodingAgent.cs` | `Example11_CliCodingAgent.java` | `example11_cli_coding_agent.go` |
+| # | Topic | Python | TypeScript |
+| :--- | :--- | :--- | :--- |
+| 01 | Quickstart & context | `01_quickstart.py` | `01_quickstart.mjs` |
+| 02 | Durable workflows | `02_workflows.py` | `02_workflows.mjs` |
+| 03 | Progressive skills | `03_skills.py` | `03_skills.mjs` |
+| 04 | Model Context Protocol (MCP) | `04_mcp_tools.py` | `04_mcp_tools.mjs` |
+| 05 | Subagent task preparation | `05_subagents.py` | `05_subagents.mjs` |
+| 06 | Scoped memory & AGENTS.md | `06_memory.py` | `06_memory.mjs` |
+| 07 | Sandboxed virtual filesystem | `07_sandboxed_filesystem.py` | `07_sandboxed_filesystem.mjs` |
+| 08 | Interactive approval gates | `08_approval_gates.py` | `08_approval_gates.mjs` |
+| 09 | Streaming & server policy | `09_streaming_and_server.py` | `09_streaming_and_server.mjs` |
+| 10 | Lifecycle callbacks, guardrails & metrics | `10_interceptors_and_guardrails.py` | `10_interceptors_and_guardrails.mjs` |
+| 11 | Sandboxed workspace editing | `11_cli_coding_agent.py` | `11_cli_coding_agent.mjs` |
 
-Java example files are under `java/src/main/java/io/github/ishharness/examples/`.
+The other languages use the same numbering and file name pattern:
 
-Example 02 first demonstrates replayable durable steps, then runs the unified
-`DurableWorkflow` control-flow API with an in-memory `StorageConnector`. The
-non-Rust examples define the connector in the host language; Rust uses the
-shared `InMemoryStorageConnector`. The second run reuses the same workflow ID
-and connector to show parallel branches, a bounded map, Rust-evaluated
-conditional looping, and replay without re-running completed callbacks. It
-runs offline and needs no LLM API key.
+| Language | Folder | File name pattern |
+| :--- | :--- | :--- |
+| Rust | `rust/src/examples/` | `example02_workflows.rs` |
+| Go | `go/` | `example02_workflows.go` |
+| C# | `csharp/` | `Example02_Workflows.cs` |
+| Java | `java/src/main/java/io/github/ishharness/examples/` | `Example02_Workflows.java` |
 
-Example 11 is a deterministic sandbox API walkthrough: it reads workspace
-guidance and applies/verifies a known edit. It does not ask a model to make the
-change; the same manual operation is shown in all six languages.
+### Notes on specific examples
 
-When using sibling SDK source checkouts instead of registry packages, the SDKs
-need language-specific setup in addition to the shared Rust runtime. Run these
-from the `ish-examples` directory:
+- **02 (workflows)** first runs replayable durable steps. It then builds a workflow graph with parallel branches, a bounded map, and a condition loop evaluated in Rust. The graph stores its state through an in-memory storage connector.
+- **02 APIs by language:**
+  - Python and TypeScript use `DurableWorkflow`.
+  - Go, C#, and Java use `WorkflowGraphBuilder` and implement the storage connector in the host language.
+  - Rust uses the shared `InMemoryStorageConnector`.
+- **02 replay:** the second graph run reuses the same workflow ID and connector, and completed callbacks do not run again. Example 02 runs offline.
+- **11 (workspace editing)** is a fixed sandbox walkthrough. It reads workspace guidance, then applies and checks a known edit. No model is involved.
+
+---
+
+## Requirements
+
+| Language | Version | Package |
+| :--- | :--- | :--- |
+| Python | 3.11+ | `ish-harness` 0.1.3 (PyPI) |
+| TypeScript | Node.js 22+ | `ish-harness` 0.1.3 (npm) |
+| Rust | 1.97+ | `ish-harness` crate |
+| Go | 1.26+ | `github.com/ish-harness/ish-harness/sdks/go/ish` |
+| C# | .NET 10+ | `Ish.Harness` |
+| Java | JDK 25+ | `io.github.ish-harness:ish-harness` 0.1.3 |
+
+### Model provider keys
+
+Most examples run offline. These ones call a live model and need `OPENAI_API_KEY`:
+
+- Python: `01_quickstart.py`, `05_subagents.py`, `09_streaming_and_server.py`
+- TypeScript: the live model turn in `01_quickstart.mjs` (skipped when the key is not set)
+
+---
+
+## Using a source checkout
+
+The examples expect the runtime checkout next to this repository:
+
+```text
+parent/
+  ish-harness/
+  ish-examples/
+```
+
+Run these commands from the `ish-examples` directory.
 
 ```bash
-# Build the shared library used directly by Go, C#, and Java.
+# Build the shared native library.
 (cd ../ish-harness && cargo build -p ish-core --release)
+export ISH_NATIVE_LIBRARY="$(cd ../ish-harness && pwd)/target/release/libish_core.dylib"
 
-# Build/install the sibling Python SDK into its uv environment.
+# Python: create the SDK's uv environment.
 uv sync --locked --directory ../ish-harness/sdks/python --extra dev
 
-# Install the sibling Java SDK into the local Maven repository.
+# Java: install the SDK into the local Maven repository.
 mvn -f ../ish-harness/sdks/java/pom.xml install -DskipTests
 
-# Build the sibling TypeScript SDK, then link the examples to it.
+# TypeScript: build the SDK, then link the examples to it.
 (cd ../ish-harness/sdks/typescript && npm ci && npm run build:native && npm run build)
 (cd typescript && npm install)
 ```
 
-For Go, C#, and Java, set `ISH_NATIVE_LIBRARY` to the absolute path of the library built above. Rust uses
-the sibling crate through a Cargo path dependency. Python uses the uv
-environment at `ish-harness/sdks/python`; run an example with
-`uv run --locked --project ../ish-harness/sdks/python --extra dev python python/02_workflows.py`.
+What to know about this setup:
+
+- **Native library:** on Linux use `libish_core.so`; on Windows use `ish_core.dll`.
+- **Same revision:** the native library must come from the same ish-harness revision as the SDK sources. The SDKs require ABI 1.113 or newer.
+- **`ISH_NATIVE_LIBRARY`:** Python, Go, C#, and Java load the library from this variable in a source checkout. Python uses `ctypes`; Go uses cgo; C# uses P/Invoke; Java uses the FFM API.
+- **TypeScript:** `npm run build:native` builds `ish-core` and copies `libish_core` into the SDK's `native/<platform>/` folder, so `ISH_NATIVE_LIBRARY` is optional.
+- **Rust:** uses the sibling crates through Cargo path dependencies.
+- **Java version:** `java/pom.xml` depends on SDK version 0.1.3, so the sibling checkout's Java SDK must be at 0.1.3.
 
 ---
 
-## 1. Python 3.11+ (`python/`)
+## Python (`python/`)
 
-Install the published Python package from PyPI with:
+Install from PyPI. Example 09 also needs `httpx` for its HTTP client calls.
+
 ```bash
-pip install ish-harness
+pip install ish-harness==0.1.3 httpx
+python python/02_workflows.py
 ```
 
-To use the sibling source checkout instead, follow the setup above; it installs
-the local Python SDK and builds its Rust extension.
+With a source checkout, set `ISH_NATIVE_LIBRARY` as shown above and run through the SDK's uv environment:
 
-Set `OPENAI_API_KEY` for examples that use the OpenAI provider. Examples 03,
-04, 06, and 10 do not make model API calls and run without an API key. Run an
-example directly:
+```bash
+uv run --locked --project ../ish-harness/sdks/python --extra dev \
+  python python/02_workflows.py
+
+# Example 09 adds httpx for the run.
+uv run --locked --project ../ish-harness/sdks/python --extra dev --with httpx \
+  python python/09_streaming_and_server.py
+```
+
+All Python examples:
+
 ```bash
 python python/01_quickstart.py
 python python/02_workflows.py
@@ -96,9 +149,10 @@ python python/11_cli_coding_agent.py
 
 ---
 
-## 2. TypeScript / Node.js (`typescript/`)
+## TypeScript (`typescript/`)
 
-Install dependencies in `typescript/` first, then run with Node.js 22+:
+Install dependencies, then run each example with Node.js 22+:
+
 ```bash
 (cd typescript && npm install)
 node typescript/01_quickstart.mjs
@@ -116,58 +170,59 @@ node typescript/11_cli_coding_agent.mjs
 
 ---
 
-## 3. C# / .NET 10+ (`csharp/`)
+## C# (`csharp/`)
 
-Run individual examples directly or run all (substitute `libish_core.so` on Linux or `ish_core.dll` on Windows if setting `ISH_NATIVE_LIBRARY` explicitly):
+Pass an example name such as `02_workflows`, or `all`:
+
 ```bash
-# Run specific example (e.g. 01_quickstart, 02_workflows, 07_sandbox, 08_approval, 11_coding)
-ISH_NATIVE_LIBRARY="/absolute/path/to/libish_core.dylib" dotnet run --project csharp/IshExamples.csproj -- 02_workflows
+export ISH_NATIVE_LIBRARY="/absolute/path/to/libish_core.dylib"
 
-# Run all examples sequentially
-ISH_NATIVE_LIBRARY="/absolute/path/to/libish_core.dylib" dotnet run --project csharp/IshExamples.csproj -- all
+dotnet run --project csharp/IshExamples.csproj -- 02_workflows
+dotnet run --project csharp/IshExamples.csproj -- all
 ```
 
 ---
 
-## 4. Java JDK 25+ (`java/`)
+## Java (`java/`)
 
-Uses the finalized Foreign Function & Memory (FFM / Panama) API with zero JNI overhead.
+The Java SDK uses the Foreign Function & Memory (FFM) API, so no JNI is involved. Run one example by its execution ID, or all of them:
 
-In a source checkout, install the sibling SDK using the setup command above.
-Then run one example or the whole suite:
 ```bash
-# Run specific example (e.g. 01_quickstart, 02_workflows, 08_approval_gates, 11_cli_coding_agent)
-MAVEN_OPTS="--enable-native-access=ALL-UNNAMED" mvn -f java/pom.xml compile exec:java@02_workflows
+export ISH_NATIVE_LIBRARY="/absolute/path/to/libish_core.dylib"
+export MAVEN_OPTS="--enable-native-access=ALL-UNNAMED"
 
-# Run all examples sequentially
-MAVEN_OPTS="--enable-native-access=ALL-UNNAMED" mvn -f java/pom.xml compile exec:java
+mvn -f java/pom.xml compile exec:java@02_workflows
+mvn -f java/pom.xml compile exec:java
 ```
 
 ---
 
-## 5. Rust (`rust/`)
+## Rust (`rust/`)
 
-Runs directly against the workspace `ish-core` crate (Rust 1.97+):
+Runs directly against the workspace crates:
+
 ```bash
-# Run a specific example (e.g. 01_quickstart, 02_workflows, 08_approval_gates, 11_cli_coding_agent)
 cargo run --manifest-path rust/Cargo.toml -- 02_workflows
-
-# Run all examples sequentially
 cargo run --manifest-path rust/Cargo.toml -- all
 ```
 
 ---
 
-## 6. Go 1.26+ (`go/`)
+## Go (`go/`)
 
-Uses `cgo` dynamic loading of the `ish_core` shared library (`libish_core.dylib`, `libish_core.so`, or `ish_core.dll`). Build `ish-core` in a local `ish-harness` checkout first, then point `ISH_NATIVE_LIBRARY` at the resulting library. See the [runtime repository build instructions](https://github.com/ish-harness/ish-harness#building-from-source).
+The Go SDK loads the shared library through cgo. Build `ish-core` first, as shown in [Using a source checkout](#using-a-source-checkout).
+
 ```bash
-# Run from the ish-harness repository:
-cargo build -p ish-core --release
+export ISH_NATIVE_LIBRARY="/absolute/path/to/libish_core.dylib"
 
-# Run a specific example (substitute libish_core.so on Linux or ish_core.dll on Windows)
-(cd go && ISH_NATIVE_LIBRARY="/absolute/path/to/libish_core.dylib" go run . 02_workflows)
-
-# Run all examples sequentially
-(cd go && ISH_NATIVE_LIBRARY="/absolute/path/to/libish_core.dylib" go run . all)
+(cd go && go run . 02_workflows)
+(cd go && go run . all)
 ```
+
+---
+
+## Control plane
+
+Every SDK can start the optional ISH control plane (an HTTP/SSE service) in-process through `ControlPlaneServer`. It needs an admin API key, passed as an option or through `ISH_ADMIN_API_KEY`.
+
+See the [ish-harness README](https://github.com/ish-harness/ish-harness#control-plane-ish-server) for a snippet in each language.
