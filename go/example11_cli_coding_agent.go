@@ -5,13 +5,13 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/ish-harness/ish-harness/sdks/go"
+	"github.com/ish-harness/ish-harness/sdks/go/ish"
 )
 
 func run11CliCodingAgent() error {
 	fmt.Println("=== Example 11: Sandboxed Workspace Editing ===")
 
-	client, err := ish.NewClient()
+	client, err := ish.Open("")
 	if err != nil {
 		return err
 	}
@@ -30,22 +30,22 @@ func run11CliCodingAgent() error {
 		return err
 	}
 
-	sandbox, err := ish.NewSandbox(client, workspace)
+	sandbox, err := ish.NewSandbox(client, ish.SandboxCreateRequest{RootDir: &workspace})
 	if err != nil {
 		return err
 	}
 	defer sandbox.Close()
 
-	rules, err := sandbox.ReadFile("AGENTS.md", 1, 20)
+	rules, err := sandbox.ReadFile(ish.SandboxReadFileRequest{Path: "AGENTS.md", Offset: new(int64(1)), Limit: new(int64(20))})
 	if err != nil {
 		return err
 	}
 	fmt.Printf("Workspace AGENTS.md:\n%s\n", rules)
 
-	if _, err := sandbox.EditFile("Math.go", "a - b", "a + b"); err != nil {
+	if _, err := sandbox.EditFile(ish.SandboxEditFileRequest{Path: "Math.go", Target: "a - b", Replacement: new("a + b")}); err != nil {
 		return err
 	}
-	patched, err := sandbox.ReadFile("Math.go", 1, 20)
+	patched, err := sandbox.ReadFile(ish.SandboxReadFileRequest{Path: "Math.go", Offset: new(int64(1)), Limit: new(int64(20))})
 	if err != nil {
 		return err
 	}

@@ -3,28 +3,28 @@ package main
 import (
 	"fmt"
 
-	"github.com/ish-harness/ish-harness/sdks/go"
+	"github.com/ish-harness/ish-harness/sdks/go/ish"
 )
 
 func run01Quickstart() error {
 	fmt.Println("=== Example 01: Quickstart & Context ===")
 
-	client, err := ish.NewClient()
+	client, err := ish.Open("")
 	if err != nil {
 		return err
 	}
 	defer client.Close()
 
-	store, err := ish.NewContextStore(client, "")
+	store, err := ish.NewContextStore(client, ish.ContextCreateRequest{}, nil)
 	if err != nil {
 		return err
 	}
 	defer store.Close()
 
-	if _, err := store.Set("mission_objective", "Evaluate Go harness parity"); err != nil {
+	if _, err := store.Set(ish.ContextSetRequest{Key: "mission_objective", Value: "Evaluate Go harness parity"}); err != nil {
 		return err
 	}
-	if _, err := store.Set("status_flag", "active"); err != nil {
+	if _, err := store.Set(ish.ContextSetRequest{Key: "status_flag", Value: "active"}); err != nil {
 		return err
 	}
 
@@ -34,13 +34,13 @@ func run01Quickstart() error {
 	}
 	fmt.Printf("Context Entries:\n%s\n", formatted)
 
-	tools, err := store.AgentTools("analyst", "")
+	tools, err := store.AgentTools(ish.ContextAgentToolsRequest{AgentName: new("analyst")})
 	if err != nil {
 		return err
 	}
 	fmt.Printf("Registered Context Agent Tools (%d):", len(tools))
 	for _, t := range tools {
-		fmt.Printf(" %s", t.Name)
+		fmt.Printf(" %v", t["name"])
 	}
 	fmt.Println()
 	return nil
