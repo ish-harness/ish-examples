@@ -1,58 +1,62 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"reflect"
-	"sort"
+	"strconv"
 	"sync"
 	"sync/atomic"
 
-	"github.com/ish-harness/ish-harness/sdks/go"
+	"github.com/ish-harness/ish-harness/sdks/go/ish"
 )
 
 func run02Workflows() error {
 	fmt.Println("=== Example 02: Durable Workflows ===")
 
-	client, err := ish.NewClient()
+	client, err := ish.Open("")
 	if err != nil {
 		return err
 	}
 	defer client.Close()
 
-	wf, err := ish.NewDurableWorkflow(client, "wf-data-pipeline-go", "")
+	store, err := ish.NewPersistenceStore(client, ish.PersistenceCreateRequest{})
 	if err != nil {
 		return err
 	}
-	defer wf.Close()
+	defer store.Close()
+	const workflowID = "wf-data-pipeline-go"
 
-	step1, err := wf.RunStep(
-		"extract_data",
-		"crypto.sha256",
-		map[string]any{"text": "raw_records"},
-		nil, "", nil, nil, nil, nil, nil,
-	)
+	step1, err := client.WorkflowRunStep(ish.WorkflowRunStepRequest{
+		Handle:     store.Handle,
+		WorkflowId: new(workflowID),
+		StepName:   new("extract_data"),
+		Operation:  "crypto.sha256",
+		Input:      map[string]any{"text": "raw_records"},
+	})
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Step 1 extract_data result: %v\n", step1["output"])
+	fmt.Printf("Step 1 extract_data result: %v\n", step1.Output)
 
-	step2, err := wf.RunStep(
-		"transform_data",
-		"crypto.sha256",
-		map[string]any{"text": fmt.Sprintf("%v", step1["output"])},
-		nil, "", nil, nil, nil, nil, nil,
-	)
+	step2, err := client.WorkflowRunStep(ish.WorkflowRunStepRequest{
+		Handle:     store.Handle,
+		WorkflowId: new(workflowID),
+		StepName:   new("transform_data"),
+		Operation:  "crypto.sha256",
+		Input:      map[string]any{"text": fmt.Sprintf("%v", step1.Output)},
+	})
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Step 2 transform_data result: %v\n", step2["output"])
+	fmt.Printf("Step 2 transform_data result: %v\n", step2.Output)
 
-	steps, err := wf.Steps()
+	steps, err := store.GetWorkflowSteps(ish.PersistenceWorkflowStepsRequest{WorkflowId: new(workflowID)})
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Workflow Steps Recorded: %d\n", len(steps))
+	fmt.Printf("Workflow Steps Recorded: %d\n", len(steps.Steps))
 	if err := runWorkflowControlFlow(client); err != nil {
 		return err
 	}
@@ -97,8 +101,13 @@ func (m *exampleMemoryConnector) PutIf(collection, key string, row map[string]an
 		if !exists {
 			return false, nil
 		}
-		revision, _ := current["revision"].(float64)
-		if uint64(revision) != *expected {
+		// Records are decoded with UseNumber, so "revision" holds a json.Number.
+		revision, ok := current["revision"].(json.Number)
+		if !ok {
+			return false, nil
+		}
+		n, err := strconv.ParseUint(revision.String(), 10, 64)
+		if err != nil || n != *expected {
 			return false, nil
 		}
 	}
@@ -109,7 +118,9 @@ func (m *exampleMemoryConnector) PutIf(collection, key string, row map[string]an
 	m.rows[id] = copied
 	return true, nil
 }
-func (m *exampleMemoryConnector) Query(collection string, filters map[string]any, orderBy *string, descending bool, limit *int) ([]map[string]any, error) {
+
+// Scan returns every row in the collection; Rust applies filters, ordering and limits.
+func (m *exampleMemoryConnector) Scan(collection string) ([]map[string]any, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	rows := []map[string]any{}
@@ -117,32 +128,11 @@ func (m *exampleMemoryConnector) Query(collection string, filters map[string]any
 		if len(id) < len(collection)+1 || id[:len(collection)+1] != collection+"\x00" {
 			continue
 		}
-		match := true
-		for k, v := range filters {
-			if row[k] != v {
-				match = false
-				break
-			}
+		copied := map[string]any{}
+		for k, v := range row {
+			copied[k] = v
 		}
-		if match {
-			copied := map[string]any{}
-			for k, v := range row {
-				copied[k] = v
-			}
-			rows = append(rows, copied)
-		}
-	}
-	if orderBy != nil {
-		sort.SliceStable(rows, func(i, j int) bool {
-			a, b := fmt.Sprint(rows[i][*orderBy]), fmt.Sprint(rows[j][*orderBy])
-			if descending {
-				return a > b
-			}
-			return a < b
-		})
-	}
-	if limit != nil && len(rows) > *limit {
-		rows = rows[:*limit]
+		rows = append(rows, copied)
 	}
 	return rows, nil
 }
@@ -155,29 +145,35 @@ func (m *exampleMemoryConnector) Delete(collection, key string) (bool, error) {
 	return ok, nil
 }
 
-func runWorkflowControlFlow(client *ish.IshClient) error {
+func runWorkflowControlFlow(client *ish.Client) error {
 	fmt.Println("\n=== Rust-routed fan-out, map, condition loop, and connector replay ===")
-	store, err := ish.NewConnectorPersistenceStore(client, newExampleMemoryConnector(), "Memory", 128, "Reject")
+	ctx := context.Background()
+	mode := ish.PersistenceOpenConnectorRequestModeMemory
+	overflow := ish.PersistenceOpenConnectorRequestOverflowPolicyReject
+	store, err := client.OpenStorageConnector(ctx, ish.PersistenceOpenConnectorRequest{
+		Mode: &mode, Capacity: new(int64(128)), OverflowPolicy: &overflow,
+	}, newExampleMemoryConnector())
 	if err != nil {
 		return err
 	}
 	defer store.Close()
-	wf, err := ish.NewDurableWorkflowWithStore(client, "wf-control-flow-example", store)
-	if err != nil {
-		return err
-	}
-	defer wf.Close()
-	wf.Entry("start").MaxSteps(24)
-	wf.AddStep("start", "noop").AddStep("left", "left").AddStep("right", "right")
-	wf.AddJoinStep("join", "noop").AddMapStep("map", "map_item", "items", "mapped", 2)
-	wf.AddStepWithOptions("draft", "increment", map[string]any{"max_visits": 4}).AddStep("verify", "noop")
-	wf.AddParallel("start", "left", "right").AddEdge("left", "join").AddEdge("right", "join")
-	wf.AddEdge("join", "map").AddEdge("map", "draft").AddEdge("draft", "verify")
-	wf.AddConditional("verify", []ish.WorkflowBranch{{When: ish.ConditionLt("score", 1.0), To: "draft"}}, "END")
-	wf.SetReducer("ordered", "append").SetReducer("sum", "sum")
+	graph := ish.NewWorkflowGraphBuilder().Entry("start").MaxSteps(24).
+		AddStep("start", "noop").AddStep("left", "left").AddStep("right", "right").
+		AddStep("join", "noop", ish.NodeWithJoin(true)).
+		AddMapFanOut("map", "map_item", ish.NodeWithItemsPath("items"), ish.NodeWithOutputKey("mapped"), ish.NodeWithMaxConcurrency(2)).
+		AddStep("draft", "increment", ish.NodeWithMaxVisits(4)).AddStep("verify", "noop").
+		AddParallelEdge("start", "left", "right").AddEdge("left", "join").AddEdge("right", "join").
+		AddEdge("join", "map").AddEdge("map", "draft").AddEdge("draft", "verify").
+		SetConditionalEdge("verify", ish.ConditionalEdges{
+			Branches: []ish.ConditionalBranch{{When: ish.ConditionLt("score", 1.0), To: "draft"}},
+			Default:  "END",
+		}).
+		SetReducer("ordered", ish.StateReducerAppend).SetReducer("sum", ish.StateReducerSum).
+		Build()
 	var calls atomic.Int32
-	handle := func(name string, state map[string]any) (any, error) {
+	handle := func(_ context.Context, name string, input any) (any, error) {
 		calls.Add(1)
+		state, _ := input.(map[string]any)
 		switch name {
 		case "left":
 			return map[string]any{"ordered": []any{"left"}, "sum": 1}, nil
@@ -198,19 +194,24 @@ func runWorkflowControlFlow(client *ish.IshClient) error {
 			return map[string]any{}, nil
 		}
 	}
-	initial := map[string]any{"items": []any{"a", "b", "c"}, "score": 0.0}
-	first, err := wf.Run(initial, handle)
+	req := ish.WorkflowGraphRunRequest{
+		Graph:        graph,
+		Handle:       store.Handle,
+		WorkflowId:   "wf-control-flow-example",
+		InitialState: map[string]any{"items": []any{"a", "b", "c"}, "score": 0.0},
+	}
+	first, err := client.WorkflowGraphRunHandlers(ctx, req, nil, handle)
 	if err != nil {
 		return err
 	}
 	after := calls.Load()
-	replay, err := wf.Run(initial, handle)
+	replay, err := client.WorkflowGraphRunHandlers(ctx, req, nil, handle)
 	if err != nil {
 		return err
 	}
-	if !reflect.DeepEqual(first["state"], replay["state"]) || calls.Load() != after {
+	if !reflect.DeepEqual(first.State, replay.State) || calls.Load() != after {
 		return fmt.Errorf("workflow replay changed state or called steps again")
 	}
-	fmt.Printf("Connector-backed run: %v\nReplay callback additions: %d\n", first["state"], calls.Load()-after)
+	fmt.Printf("Connector-backed run: %v\nReplay callback additions: %d\n", first.State, calls.Load()-after)
 	return nil
 }

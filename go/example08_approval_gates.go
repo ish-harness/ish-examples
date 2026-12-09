@@ -2,52 +2,58 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
-	"github.com/ish-harness/ish-harness/sdks/go"
+	"github.com/ish-harness/ish-harness/sdks/go/ish"
 )
 
 func run08ApprovalGates() error {
 	fmt.Println("=== Example 08: Interactive Approval Gates ===")
 
-	client, err := ish.NewClient()
+	client, err := ish.Open("")
 	if err != nil {
 		return err
 	}
 	defer client.Close()
 
-	wf, err := ish.NewDurableWorkflow(client, "wf-deploy-go", "")
+	store, err := ish.NewPersistenceStore(client, ish.PersistenceCreateRequest{})
 	if err != nil {
 		return err
 	}
-	defer wf.Close()
+	defer store.Close()
 
-	opts := ish.HostDurableStepOptions{
-		StepKey:          "deploy-prod-1",
-		RequiresApproval: true,
-	}
 	input := map[string]any{"service": "billing", "version": "1.2.3"}
+	req := ish.WorkflowCallbackStepRunRequest{
+		Handle:           store.Handle,
+		WorkflowId:       "wf-deploy-go",
+		StepName:         "deploy",
+		StepKey:          "deploy-prod-1",
+		Input:            input,
+		RequiresApproval: new(true),
+	}
 	deployFn := func(_ context.Context, _ any) (any, error) {
 		return map[string]any{"deployed": true, "version": "1.2.3"}, nil
 	}
 
-	_, err = wf.RunHostStep(context.Background(), "deploy", input, deployFn, opts)
-	var approvalErr *ish.WorkflowStepApprovalRequiredError
-	if !errors.As(err, &approvalErr) {
-		return fmt.Errorf("expected WorkflowStepApprovalRequiredError, got %v", err)
-	}
-	fmt.Printf("Paused at step '%s' awaiting approval (snapshot: %s)\n", approvalErr.StepName, approvalErr.SnapshotID)
-
-	if err := wf.Approve(approvalErr.SnapshotID); err != nil {
-		return err
-	}
-	fmt.Printf("Approved snapshot %s. Resuming workflow...\n", approvalErr.SnapshotID)
-
-	out, err := wf.RunHostStep(context.Background(), "deploy", input, deployFn, opts)
+	pending, err := client.WorkflowCallbackStepRunHandler(context.Background(), req, deployFn)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Resumed output: %v\n", out)
+	if pending.Status != "pending_approval" || pending.SnapshotId == nil {
+		return fmt.Errorf("expected pending_approval, got %+v", pending)
+	}
+	snapshotID := *pending.SnapshotId
+	fmt.Printf("Paused at step '%s' awaiting approval (snapshot: %s)\n", req.StepName, snapshotID)
+
+	if _, err := client.WorkflowApprove(ish.WorkflowApproveRequest{Handle: store.Handle, SnapshotId: snapshotID}); err != nil {
+		return err
+	}
+	fmt.Printf("Approved snapshot %s. Resuming workflow...\n", snapshotID)
+
+	res, err := client.WorkflowCallbackStepRunHandler(context.Background(), req, deployFn)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Resumed output (status %s): %v\n", res.Status, res.Output)
 	return nil
 }

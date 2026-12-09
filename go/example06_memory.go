@@ -3,32 +3,32 @@ package main
 import (
 	"fmt"
 
-	"github.com/ish-harness/ish-harness/sdks/go"
+	"github.com/ish-harness/ish-harness/sdks/go/ish"
 )
 
 func run06Memory() error {
 	fmt.Println("=== Example 06: Scoped Memory & AGENTS.md ===")
 
-	client, err := ish.NewClient()
+	client, err := ish.Open("")
 	if err != nil {
 		return err
 	}
 	defer client.Close()
 
-	mem, err := ish.NewMemoryStore(client, "")
+	mem, err := ish.NewMemoryStore(client, ish.MemoryCreateRequest{}, nil)
 	if err != nil {
 		return err
 	}
 	defer mem.Close()
 
-	if err := mem.Store("db_host", "10.0.4.21:5432 cluster primary", "global"); err != nil {
+	if err := mem.Store(ish.MemoryStoreRequest{Key: "db_host", Content: "10.0.4.21:5432 cluster primary", Scope: new("global")}); err != nil {
 		return err
 	}
-	if err := mem.Store("preferred_lang", "go", "user"); err != nil {
+	if err := mem.Store(ish.MemoryStoreRequest{Key: "preferred_lang", Content: "go", Scope: new("user")}); err != nil {
 		return err
 	}
 
-	val, err := mem.Get("db_host", "global")
+	val, err := mem.Get(ish.MemoryGetRequest{Key: "db_host", Scope: new("global")})
 	if err != nil {
 		return err
 	}
@@ -36,12 +36,12 @@ func run06Memory() error {
 		fmt.Printf("Retrieved global db_host: %s\n", *val)
 	}
 
-	searchRes, err := mem.Search("cluster", "")
+	searchRes, err := mem.Search(ish.MemorySearchRequest{Query: "cluster"})
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Search hits for 'cluster': %d\n", len(searchRes.Entries))
-	for _, entry := range searchRes.Entries {
+	fmt.Printf("Search hits for 'cluster': %d\n", len(searchRes.Results))
+	for _, entry := range searchRes.Results {
 		fmt.Printf(" - [%s] %s: %s\n", entry.Scope, entry.Key, entry.Content)
 	}
 	return nil

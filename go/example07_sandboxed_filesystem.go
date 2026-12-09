@@ -4,13 +4,13 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/ish-harness/ish-harness/sdks/go"
+	"github.com/ish-harness/ish-harness/sdks/go/ish"
 )
 
 func run07SandboxedFilesystem() error {
 	fmt.Println("=== Example 07: Sandboxed Virtual Filesystem ===")
 
-	client, err := ish.NewClient()
+	client, err := ish.Open("")
 	if err != nil {
 		return err
 	}
@@ -22,22 +22,22 @@ func run07SandboxedFilesystem() error {
 	}
 	defer os.RemoveAll(tempDir)
 
-	sandbox, err := ish.NewSandbox(client, tempDir)
+	sandbox, err := ish.NewSandbox(client, ish.SandboxCreateRequest{RootDir: &tempDir})
 	if err != nil {
 		return err
 	}
 	defer sandbox.Close()
 
-	if _, err := sandbox.WriteFile("appsettings.json", `{"env":"staging"}`); err != nil {
+	if _, err := sandbox.WriteFile(ish.SandboxWriteFileRequest{Path: "appsettings.json", Content: new(`{"env":"staging"}`)}); err != nil {
 		return err
 	}
-	content, err := sandbox.ReadFile("appsettings.json", 1, 50)
+	content, err := sandbox.ReadFile(ish.SandboxReadFileRequest{Path: "appsettings.json", Offset: new(int64(1)), Limit: new(int64(50))})
 	if err != nil {
 		return err
 	}
 	fmt.Printf("Read appsettings.json:\n%s\n", content)
 
-	if _, err := sandbox.ReadFile("../../etc/passwd", 1, 50); err != nil {
+	if _, err := sandbox.ReadFile(ish.SandboxReadFileRequest{Path: "../../etc/passwd", Offset: new(int64(1)), Limit: new(int64(50))}); err != nil {
 		fmt.Printf("Blocked traversal attempt: %v\n", err)
 	} else {
 		return fmt.Errorf("expected path traversal ../../etc/passwd to fail")
