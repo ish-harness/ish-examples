@@ -2,12 +2,12 @@
 
 Demonstrates:
 - In-process real-time token and tool event streaming via async generator
-- Native zero-dependency async HTTP & SSE API server (serve on asyncio.start_server)
+- Native HTTP & SSE API server (AgentHttpServer over the Rust HTTP server)
 - Making client requests to GET /health, POST /run, and GET /stream (SSE)
 """
 import asyncio
 import httpx
-from ish import Agent, tool, OpenAICompatibleModel, serve
+from ish import Agent, AgentHttpServer, HttpAgentAdapter, IshClient, tool
 
 # 1. Custom tool
 @tool
@@ -17,14 +17,14 @@ async def get_system_load() -> str:
 
 agent = Agent(
     name="stream_demo_agent",
-    model=OpenAICompatibleModel(),
+    model="gpt-4o-mini",
     instructions="You are a real-time system monitoring assistant.",
     tools=[get_system_load],
 )
 
 async def demo_in_process_streaming():
     print("=" * 70)
-    print("PART 1: In-Process Real-Time Event Streaming (agent.stream)")
+    print("PART 1: In-Process Real-Time Event Streaming (agent.stream_async)")
     print("=" * 70)
 
     prompt = "Check current system load and summarize in 2 sentences."
@@ -32,7 +32,7 @@ async def demo_in_process_streaming():
 
     token_count = 0
     final_text = ""
-    async for event in agent.stream(prompt):
+    async for event in agent.stream_async(prompt):
         if event.event_type == "token":
             print(event.data, end="", flush=True)
             final_text += str(event.data)
@@ -51,14 +51,18 @@ async def demo_in_process_streaming():
 
 async def demo_native_http_server():
     print("=" * 70)
-    print("PART 2: Native Zero-Dependency HTTP & SSE Server (serve)")
+    print("PART 2: Native Zero-Dependency HTTP & SSE Server (AgentHttpServer)")
     print("=" * 70)
 
-    server = serve(agent, host="127.0.0.1", port=0)
-    await server.start()
+    server = AgentHttpServer(
+        IshClient(),
+        HttpAgentAdapter(run=agent.run_async, stream=agent.stream_async),
+        {"host": "127.0.0.1", "port": 0},
+    )
+    port = server.start()["port"]
 
     try:
-        async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{server.port}", timeout=15.0) as client:
+        async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}", timeout=15.0) as client:
             # 1. Health check
             health_resp = await client.get("/health")
             health_resp.raise_for_status()

@@ -38,7 +38,7 @@ public final class Quickstart {
 
             if (System.getenv("OPENAI_API_KEY") != null && !System.getenv("OPENAI_API_KEY").isEmpty()) {
                 System.out.println("\n[3] Running agent with live OpenAI provider...");
-                var response = ish.runAgent(request);
+                var response = ish.run(request);
                 System.out.println("\nAgent Response:\n" + response.toPrettyString());
             } else {
                 System.out.println("\n[3] Set OPENAI_API_KEY to execute live model runs.");

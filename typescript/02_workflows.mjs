@@ -5,7 +5,7 @@
  * memoization, exponential backoff retries, and SQLite WAL recovery.
  */
 
-import { IshClient, DurableWorkflow, PersistenceStore, workflowCondition } from "ish-harness";
+import { IshClient, DurableWorkflow, openStorageConnector, workflowCondition } from "ish-harness";
 
 class MemoryConnector {
   rows = new Map();
@@ -28,8 +28,8 @@ class MemoryConnector {
 
 async function runControlFlowExample(client) {
   console.log("\n=== Rust-routed fan-out, map, condition loop, and connector replay ===");
-  const store = PersistenceStore.fromConnector(client, new MemoryConnector(), { mode: "Memory" });
-  const wf = new DurableWorkflow(client, "wf-control-flow-example", store).entry("start").maxSteps(24)
+  const store = openStorageConnector(client, new MemoryConnector(), { mode: "Memory" });
+  const wf = DurableWorkflow.withPersistenceStore(store, "wf-control-flow-example").entry("start").maxSteps(24)
     .addStep("start", "noop").addStep("left", "left").addStep("right", "right")
     .addJoinStep("join", "noop").addMapStep("map", "map_item", "items", "mapped", 2)
     .addStep("draft", "increment", { max_visits: 4 }).addStep("verify", "noop")
@@ -48,8 +48,8 @@ async function runControlFlowExample(client) {
   };
   const initial = { items: ["a", "b", "c"], score: 0 };
   try {
-    const first = await wf.run(initial, handle), afterFirst = calls.length;
-    const replay = await wf.run(initial, handle);
+    const first = await wf.runAsync(initial, handle), afterFirst = calls.length;
+    const replay = await wf.runAsync(initial, handle);
     if (JSON.stringify(replay.state) !== JSON.stringify(first.state) || calls.length !== afterFirst)
       throw new Error("durable workflow replay re-executed completed callbacks");
     console.log("Connector-backed run:", first.state);
@@ -67,19 +67,19 @@ async function main() {
 
     // Step 1: Validate customer order (Host Step)
     console.log("\n[Step 1] Validating order...");
-    const order = await workflow.runHostStep("validate_order", { order_id: "ORD-9421", amount: 249.99 }, async (input) => {
+    const order = await workflow.runHostStepAsync({ stepName: "validate_order", stepKey: "validate_order", input: { order_id: "ORD-9421", amount: 249.99 }, position: 0 }, async (input) => {
       console.log(` -> Executing validation logic for order ${input.order_id}...`);
       return { ...input, validated: true, timestamp: Date.now() };
-    }, { position: 0 });
-    console.log("Validation output:", order);
+    });
+    console.log("Validation output:", order.output);
 
     // Step 2: Compute inventory reservation (Operation Step or Host Step)
     console.log("\n[Step 2] Reserving inventory...");
-    const inventory = await workflow.runHostStep("reserve_inventory", { sku: "SKU-PRO-42", qty: 1 }, async (input) => {
+    const inventory = await workflow.runHostStepAsync({ stepName: "reserve_inventory", stepKey: "reserve_inventory", input: { sku: "SKU-PRO-42", qty: 1 }, position: 1 }, async (input) => {
       console.log(` -> Reserving ${input.qty} unit(s) of ${input.sku}...`);
       return { sku: input.sku, reserved: true, location: "warehouse-east-1" };
-    }, { position: 1 });
-    console.log("Inventory output:", inventory);
+    });
+    console.log("Inventory output:", inventory.output);
 
     // Step 3: Inspect steps recorded in WAL
     const steps = workflow.steps();
@@ -97,4 +97,7 @@ async function main() {
   }
 }
 
-main().catch(console.error);
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

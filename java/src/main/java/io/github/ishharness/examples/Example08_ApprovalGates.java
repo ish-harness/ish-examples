@@ -19,7 +19,7 @@ public final class Example08_ApprovalGates {
             System.out.println("=== [08] ISH Java Durable Approval Gates & Resumption ===");
             Ops ops = ish.ops();
             var step = WorkflowCallbackStepRunRequest.builder()
-                    .handle(store.handle()).workflowId("wf-deploy-java").stepName("deploy")
+                    .handle(store.handle()).workflowId("wf-deploy-java").stepName("deploy").stepKey("deploy")
                     .input(Map.of("target", "cluster-us-east"))
                     .position(0L).requiresApproval(true).retries(0L).backoffSeconds(0.5).backoffFactor(2.0)
                     .build();

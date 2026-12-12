@@ -2,14 +2,14 @@
 
 Demonstrates:
 - Guarding destructive actions using @tool(requires_approval=True)
-- Intercepting execution with ApprovalRequired exception
+- Intercepting execution with ApprovalRequiredError
 - Inspecting the persisted state snapshot in SQLite WAL
 - Re-running with the approved action passed as approved_actions=[...]
 """
 import asyncio
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from ish import Agent, tool, ApprovalRequired, HostModelProvider, ModelResponse, SQLiteLogger, ToolCall
+from ish import Agent, tool, ApprovalRequiredError, HostModelProvider, ModelResponse, PersistenceStore, ToolCall
 
 # 1. Define sensitive tools that require manual approval
 @tool
@@ -24,7 +24,7 @@ async def restart_cluster(cluster_name: str, force: bool = False) -> str:
 
 RESTART_CALL = ToolCall(name="restart_cluster", arguments={"cluster_name": "production-db"})
 
-async def demo_approval(persistence: SQLiteLogger):
+async def demo_approval(persistence: PersistenceStore):
     # Scripted host model so the example runs offline. The approved re-run asks
     # for the same tool call again, then answers once the tool has run.
     replies = iter([
@@ -51,33 +51,34 @@ async def demo_approval(persistence: SQLiteLogger):
 
     try:
         # Execution will pause at restart_cluster because requires_approval=True
-        res = await agent.run(prompt)
+        res = await agent.run_async(prompt)
         print(f"Agent answered without approval: {res.content}")
-    except ApprovalRequired as gate:
+    except ApprovalRequiredError as gate:
         saved_snapshot_id = gate.snapshot_id
         print(f"🛑 [APPROVAL GATE TRIGGERED]")
         print(f"   Reason:      {gate.reason}")
         print(f"   Snapshot ID: {gate.snapshot_id}")
-        print(f"   Action:      {gate.action.name}")
-        print(f"   Arguments:   {gate.action.arguments}\n")
+        print(f"   Action:      {gate.action['name']}")
+        print(f"   Arguments:   {gate.action['arguments']}\n")
 
     # 2. Inspect persisted snapshot in SQLite WAL
     if saved_snapshot_id:
         print("=" * 70)
         print(f"INSPECTING SNAPSHOT: {saved_snapshot_id} in SQLite WAL")
         print("=" * 70)
-        snap = await persistence.get_snapshot(saved_snapshot_id)
+        snap = persistence.get_snapshot(saved_snapshot_id)
         if snap:
-            print(f"   Trace ID:   {snap['trace_id']}")
-            print(f"   Status:     {snap['status']}")
-            print(f"   Step Index: {snap['step_index']}")
+            payload = snap["payload"]
+            print(f"   Trace ID:   {payload['trace_id']}")
+            print(f"   Status:     {payload['status']}")
+            print(f"   Revision:   {snap['revision']}")
             print()
 
         # 3. Re-run with the exact action a human approved
         print("=" * 70)
         print("RE-RUNNING WITH THE APPROVED ACTION")
         print("=" * 70)
-        res = await agent.run(
+        res = await agent.run_async(
             prompt,
             approved_actions=[{"name": RESTART_CALL.name, "arguments": RESTART_CALL.arguments}],
         )
@@ -88,12 +89,11 @@ async def demo_approval(persistence: SQLiteLogger):
 
 async def main():
     with TemporaryDirectory(prefix="ish-approval-demo-") as directory:
-        persistence = SQLiteLogger(db_path=str(Path(directory) / "approval.db"))
+        persistence = PersistenceStore(path=str(Path(directory) / "approval.db"))
         try:
-            await persistence.initialize()
             await demo_approval(persistence)
         finally:
-            await persistence.close()
+            persistence.close()
 
 if __name__ == "__main__":
     asyncio.run(main())

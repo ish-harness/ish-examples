@@ -25,17 +25,17 @@ async function main() {
     console.log(`1. Workspace prepared at: ${tempWs}`);
 
     // 2. Read the workspace instructions and inspect the source file.
-    const sandbox = new Sandbox(ish, tempWs);
+    const sandbox = new Sandbox(ish, { rootDir: tempWs });
     console.log("2. Workspace AGENTS.md:");
-    console.log(sandbox.readFile("AGENTS.md").trim());
+    console.log(sandbox.readFile({ path: "AGENTS.md" }).trim());
     console.log("\n3. Original math.ts:");
-    const code = sandbox.readFile("math.ts");
+    const code = sandbox.readFile({ path: "math.ts" });
     console.log(code.trim());
 
     // 4. Apply and verify the deterministic sandbox edit.
     console.log("\n4. Patched math.ts:");
-    sandbox.editFile("math.ts", "return a - b;", "return a + b;");
-    const updated = sandbox.readFile("math.ts");
+    sandbox.editFile({ path: "math.ts", target: "return a - b;", replacement: "return a + b;" });
+    const updated = sandbox.readFile({ path: "math.ts" });
     console.log(updated.trim());
     sandbox.close();
     console.log("\nSandboxed workspace edit verified successfully!");
@@ -47,4 +47,7 @@ async function main() {
   }
 }
 
-main().catch(console.error);
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

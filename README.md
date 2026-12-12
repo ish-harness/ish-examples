@@ -103,7 +103,7 @@ mvn -f ../ish-harness/sdks/java/pom.xml install -DskipTests
 What to know about this setup:
 
 - **Native library:** on Linux use `libish_core.so`; on Windows use `ish_core.dll`.
-- **Same revision:** the native library must come from the same ish-harness revision as the SDK sources. The SDKs require ABI 1.113 or newer.
+- **Same revision:** the native library must come from the same ish-harness revision as the SDK sources. The SDKs require ABI 1.118 or newer.
 - **`ISH_NATIVE_LIBRARY`:** Python, Go, C#, and Java load the library from this variable in a source checkout. Python uses `ctypes`; Go uses cgo; C# uses P/Invoke; Java uses the FFM API.
 - **TypeScript:** `npm run build:native` builds `ish-core` and copies `libish_core` into the SDK's `native/<platform>/` folder, so `ISH_NATIVE_LIBRARY` is optional.
 - **Rust:** uses the sibling crates through Cargo path dependencies.

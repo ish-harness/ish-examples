@@ -1,6 +1,6 @@
 import asyncio
 import os
-from ish import Agent, tool, OpenAICompatibleModel
+from ish import Agent, tool
 
 # 1. Define tools with standard async Python
 @tool
@@ -17,9 +17,7 @@ async def calculate_trip_cost(days: int, hotel_rate: float, flight_cost: float) 
 # 3. Create the Agent
 agent = Agent(
     name="travel_concierge",
-    model=OpenAICompatibleModel(
-        model=os.environ.get("OPENAI_MODEL", "gpt-4o-mini"),
-    ),
+    model=os.environ.get("OPENAI_MODEL", "gpt-4o-mini"),
     instructions="You are a helpful travel planning assistant.",
     tools=[get_weather, calculate_trip_cost],
 )
@@ -27,7 +25,7 @@ agent = Agent(
 async def main():
     prompt = "I want to visit Tokyo for 5 days. Check the weather and calculate cost if hotel is $150/night and flight is $900."
     print(f"\nUser: {prompt}\n")
-    result = await agent.run(prompt)
+    result = await agent.run_async(prompt)
     print(f"\nAssistant:\n{result.content}")
     print(f"\nCompleted in {result.duration_ms:.1f}ms with {result.tool_calls_count} tool calls.")
 

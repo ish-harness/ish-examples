@@ -19,23 +19,24 @@ async function main() {
 
     // Step 1: Normal automated step
     console.log("1. Executing automated step: 'verify_build'");
-    const buildStep = await workflow.runHostStep(
-      "verify_build",
-      { commit: "7f90abcd" },
-      (input) => ({ status: "SUCCESS", artifact: `sha256:${input.commit}` }),
-      { position: 0 }
+    const buildStep = await workflow.runHostStepAsync(
+      { stepName: "verify_build", stepKey: "verify_build", input: { commit: "7f90abcd" }, position: 0 },
+      (input) => ({ status: "SUCCESS", artifact: `sha256:${input.commit}` })
     );
     console.log("   Result:", buildStep);
 
     // Step 2: Destructive / Sensitive step requiring approval
     console.log("\n2. Executing gate-protected step: 'deploy_to_production' (requires approval)...");
     let caughtSnapshotId = "";
-    const pending = await workflow.runHostStep(
-      "deploy_to_production",
-      { env: "production", target: "prod-cluster-us-east" },
-      (input) => ({ deployed: true, target: input.target }),
-      { position: 1, requiresApproval: true }
-    );
+    const deployRequest = {
+      stepName: "deploy_to_production",
+      stepKey: "deploy_to_production",
+      input: { env: "production", target: "prod-cluster-us-east" },
+      position: 1,
+      requiresApproval: true,
+    };
+    const deploy = (input) => ({ deployed: true, target: input.target });
+    const pending = await workflow.runHostStepAsync(deployRequest, deploy);
     if (pending.status === "pending_approval") {
       console.log(`   [GATE BLOCKED] Approval Required!`);
       console.log(`   Step: deploy_to_production, Snapshot: ${pending.snapshot_id}`);
@@ -47,17 +48,12 @@ async function main() {
     // Step 3: Human Reviewer grants approval
     if (caughtSnapshotId) {
       console.log(`\n3. Operator grants approval for snapshot '${caughtSnapshotId}':`);
-      workflow.approve(caughtSnapshotId);
+      workflow.approve({ snapshotId: caughtSnapshotId });
       console.log("   Approval recorded successfully in Rust durability engine.");
 
       // Step 4: Re-running step with position 1 now succeeds
       console.log("\n4. Resuming workflow step with approval in place:");
-      const finalStep = await workflow.runHostStep(
-        "deploy_to_production",
-        { env: "production", target: "prod-cluster-us-east" },
-        (input) => ({ deployed: true, target: input.target }),
-        { position: 1, requiresApproval: true }
-      );
+      const finalStep = await workflow.runHostStepAsync(deployRequest, deploy);
       console.log("   Execution output:", finalStep);
     }
 
@@ -68,4 +64,7 @@ async function main() {
   }
 }
 
-main().catch(console.error);
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

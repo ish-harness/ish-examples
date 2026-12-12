@@ -1,7 +1,7 @@
 """Example 02: Durable Workflows with Step Memoization and Retries.
 
 Demonstrates:
-- Multi-step durable workflows using DurableWorkflow and @step
+- Multi-step durable workflows using the DurableWorkflow graph builder
 - Automatic step memoization (cached step execution from SQLite WAL)
 - Automatic retry on transient failures with exponential backoff
 - Replay execution without re-running completed steps
@@ -10,25 +10,22 @@ import asyncio
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
-from ish import step, SQLiteLogger, ConnectorPersistence, DurableWorkflow, Condition
+from ish import Condition, DurableWorkflow, PersistenceStore, open_storage_connector
 
 # Define durable workflow steps
 call_count = {"fetch_user": 0, "enrich_profile": 0, "generate_report": 0}
 
-# Sequence steps receive the workflow state dict and return the next state.
-@step(retries=3, backoff_seconds=0.1)
+# Step callbacks receive the workflow state dict and return the next state.
 async def fetch_user(state: dict) -> dict:
     call_count["fetch_user"] += 1
     print(f"  [Step 1] Executing fetch_user({state['user_id']}) -> invocation #{call_count['fetch_user']}")
     return {**state, "name": "Ada Lovelace", "role": "Mathematician"}
 
-@step(retries=2, backoff_seconds=0.1)
 async def enrich_profile(state: dict) -> dict:
     call_count["enrich_profile"] += 1
     print(f"  [Step 2] Executing enrich_profile({state['user_id']}) -> invocation #{call_count['enrich_profile']}")
     return {**state, "projects": ["Analytical Engine", "First Algorithm"], "verified": True}
 
-@step
 async def generate_report(state: dict) -> dict:
     call_count["generate_report"] += 1
     print(f"  [Step 3] Executing generate_report({state['user_id']}) -> invocation #{call_count['generate_report']}")
@@ -74,8 +71,9 @@ class MemoryConnector:
 
 async def run_control_flow_example():
     print("\n=== Rust-routed fan-out, map, condition loop, and connector replay ===")
-    store = ConnectorPersistence(MemoryConnector(), wal_mode="Memory")
-    workflow = (DurableWorkflow(workflow_id="wf-control-flow-example", persistence=store, entry="start")
+    store = open_storage_connector(MemoryConnector(), mode="Memory")
+    workflow = (DurableWorkflow.with_persistence_store(store, "wf-control-flow-example")
+        .entry("start")
         .max_steps(24)
         .add_step("start", "noop")
         .add_step("left", "left")
@@ -102,54 +100,53 @@ async def run_control_flow_example():
         return {}
 
     initial = {"items": ["a", "b", "c"], "score": 0}
-    first = await workflow.run(initial, handler=handle)
+    first = await workflow.run_async(initial, handle)
     calls_after_first = len(calls)
-    replay = await workflow.run(initial, handler=handle)
+    replay = await workflow.run_async(initial, handle)
     assert first["state"]["mapped"] == ["a", "b", "c"]
     assert first["state"]["ordered"] == ["left", "right"]
     assert first["state"]["score"] == 1
     assert replay["state"] == first["state"] and len(calls) == calls_after_first
     print("Connector-backed run:", first["state"])
     print("Replay callback additions:", len(calls) - calls_after_first)
-    await workflow.close()
-    await store.close()
+    workflow.close()
+    store.close()
 
-async def run_onboarding(persistence: SQLiteLogger):
+async def run_onboarding(persistence: PersistenceStore):
     # Rust runs the steps in order, feeding each output into the next step.
-    onboarding_pipeline = DurableWorkflow(
-        [fetch_user, enrich_profile, generate_report],
-        name="user_onboarding_pipeline",
-        persistence=persistence,
+    workflow_id = "wf_onboarding_ada_001"
+    onboarding_pipeline = (
+        DurableWorkflow.with_persistence_store(persistence, workflow_id)
+        .entry("fetch_user")
+        .add_step("fetch_user", fetch_user, retries=3, backoff_seconds=0.1)
+        .add_step("enrich_profile", enrich_profile, retries=2, backoff_seconds=0.1)
+        .add_step("generate_report", generate_report)
+        .add_edge("fetch_user", "enrich_profile")
+        .add_edge("enrich_profile", "generate_report")
+        .add_edge("generate_report", "END")
     )
 
-    workflow_id = "wf_onboarding_ada_001"
     print("=" * 70)
     print("RUN 1: Initial execution (all steps execute and persist snapshots)")
     print("=" * 70)
-    result_run1 = await onboarding_pipeline.run(
-        {"user_id": "usr_ada"},
-        workflow_id=workflow_id,
-    )
+    result_run1 = (await onboarding_pipeline.run_async({"user_id": "usr_ada"}))["state"]
     print(f"\nResult Run 1:\n{result_run1['report']}\n")
     print(f"Step Invocations: {call_count}\n")
 
     print("=" * 70)
     print("RUN 2: Replay execution (all steps are memoized and loaded from WAL)")
     print("=" * 70)
-    result_run2 = await onboarding_pipeline.run(
-        {"user_id": "usr_ada"},
-        workflow_id=workflow_id,
-    )
+    result_run2 = (await onboarding_pipeline.run_async({"user_id": "usr_ada"}))["state"]
     print(f"\nResult Run 2 (Replayed):\n{result_run2['report']}\n")
     print(f"Step Invocations after replay (Notice NO new step runs!): {call_count}")
 
 async def main():
     with TemporaryDirectory(prefix="ish-workflow-demo-") as directory:
-        persistence = SQLiteLogger(db_path=str(Path(directory) / "workflow.db"))
+        persistence = PersistenceStore(path=str(Path(directory) / "workflow.db"))
         try:
             await run_onboarding(persistence)
         finally:
-            await persistence.close()
+            persistence.close()
 
     await run_control_flow_example()
 

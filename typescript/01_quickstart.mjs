@@ -28,13 +28,13 @@ async function main() {
   // Initialize Agent backed by the native Rust execution loop
   const agent = new Agent({
     name: "weather_assistant",
-    systemPrompt: "You are a helpful weather assistant. Use tools when needed.",
+    instructions: "You are a helpful weather assistant. Use tools when needed.",
     model: {
       provider: "openai_chat",
       name: "gpt-4o-mini",
     },
     tools: [getWeather],
-    maxTurns: 3,
+    max_turns: 3,
   });
 
   console.log("Agent configured with native Rust execution loop.");
@@ -42,7 +42,7 @@ async function main() {
 
   if (process.env.OPENAI_API_KEY) {
     console.log("Running agent: 'What is the weather in Oslo?'");
-    const result = await agent.run("What is the weather in Oslo?");
+    const result = await agent.runAsync("What is the weather in Oslo?");
     console.log("\nAgent Response:\n" + result.content);
   } else {
     console.log("[Note] Set OPENAI_API_KEY to execute live model turns.");
@@ -50,4 +50,7 @@ async function main() {
   }
 }
 
-main().catch(console.error);
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
