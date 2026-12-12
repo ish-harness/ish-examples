@@ -3,13 +3,13 @@
 Demonstrates:
 - Bounded LocalSandbox preventing path traversal attacks
 - 8 built-in filesystem tools: read_file, write_file, edit_file, delete, ls, glob, grep, execute
-- In-process eval_code tool for mathematical and data-transformation evaluation
-- Declarative PermissionRule security engine (allow/deny policies with glob matching)
+- CodeEvaluator for in-process mathematical and data-transformation evaluation (the eval_code tool)
+- Declarative permission rules (PermissionsManager; allow/deny policies with glob matching)
 """
 import asyncio
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from ish import LocalSandbox, PermissionRule, PermissionsManager, eval_code, filesystem_tools
+from ish import LocalSandbox, PermissionsManager, CodeEvaluator, filesystem_tools
 
 async def main(sandbox_dir: Path):
     print("=" * 70)
@@ -59,26 +59,24 @@ async def main(sandbox_dir: Path):
     print(f"   grep('9090') ->\n{grep_res}")
 
     # 7. In-process Python evaluation
-    print("\n7. In-process code evaluation with eval_code:")
-    eval_res = await eval_code(
-        code="sum([x**2 for x in range(1, 11)])"
-    )
+    print("\n7. In-process code evaluation with CodeEvaluator:")
+    eval_res = CodeEvaluator().eval_code("sum([x**2 for x in range(1, 11)])")
     print(f"   eval_code('sum([x**2 for x in range(1, 11)])') -> {eval_res}")
 
     # 8. Declarative Permission Rules
     print("\n8. Testing declarative permission enforcement:")
     permissions = [
-        PermissionRule(paths=[".env*", "secrets/**"], operations=["*"], mode="deny"),
-        PermissionRule(paths=["*.json"], operations=["read", "write"], mode="allow"),
+        {"paths": [".env*", "secrets/**"], "operations": ["*"], "mode": "deny"},
+        {"paths": ["*.json"], "operations": ["read", "write"], "mode": "allow"},
     ]
     perm_mgr = PermissionsManager(rules=permissions)
 
     # Allowed access
-    allowed = perm_mgr.check(operation="read", target_path="config.json")
+    allowed = perm_mgr.check(operation="read", path="config.json")
     print(f"   Check read on 'config.json': allowed={allowed}")
 
     # Denied access
-    denied = perm_mgr.check(operation="read", target_path=".env.secret")
+    denied = perm_mgr.check(operation="read", path=".env.secret")
     print(f"   Check read on '.env.secret': allowed={denied}")
 
     # 9. Delete file

@@ -2,11 +2,24 @@ package io.github.ishharness.examples;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
-import io.github.ishharness.DurableWorkflow;
+import io.github.ishharness.Condition;
+import io.github.ishharness.ConditionalBranch;
+import io.github.ishharness.ConditionalEdges;
+import io.github.ishharness.IStorageConnector;
 import io.github.ishharness.IshClient;
+import io.github.ishharness.Ops;
+import io.github.ishharness.PersistenceOpenConnectorRequest;
+import io.github.ishharness.PersistenceOpenConnectorRequestMode;
+import io.github.ishharness.PersistenceOpenConnectorRequestOverflowPolicy;
 import io.github.ishharness.PersistenceStore;
-import io.github.ishharness.StorageConnector;
+import io.github.ishharness.PersistenceWorkflowStepsRequest;
+import io.github.ishharness.StateReducer;
+import io.github.ishharness.StepHandler;
+import io.github.ishharness.WorkflowGraph;
+import io.github.ishharness.WorkflowGraphBuilder;
+import io.github.ishharness.WorkflowGraphRunRequest;
+import io.github.ishharness.WorkflowGraphRunResponse;
+import io.github.ishharness.WorkflowRunStepRequest;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.List;
@@ -21,79 +34,89 @@ public final class Example02_Workflows {
     public static void main(String[] args) throws Exception {
         Path library = NativeHelper.resolveLibrary(args);
         try (IshClient ish = new IshClient(library);
-             DurableWorkflow workflow = new DurableWorkflow(ish, "wf-data-pipeline-java")) {
+             PersistenceStore store = new PersistenceStore(ish.ops())) {
             System.out.println("=== [02] ISH Java Durable Workflows & Checkpoint Replay ===");
-            JsonNode input1 = MAPPER.readTree("{\"text\":\"input data record batch 1\"}");
-            JsonNode step1 = workflow.runStep("extract_data", "crypto.sha256", input1, 0, null, null, false, 0, 0.5, 2.0);
-            String hash1 = step1.get("output").get("sha256").asText();
+            Ops ops = ish.ops();
+            String workflowId = "wf-data-pipeline-java";
+            var step1 = ops.workflowRunStep(WorkflowRunStepRequest.builder()
+                    .handle(store.handle()).workflowId(workflowId).stepName("extract_data").operation("crypto.sha256")
+                    .input(Map.of("text", "input data record batch 1")).position(0L)
+                    .requiresApproval(false).retries(0L).backoffSeconds(0.5).backoffFactor(2.0).build());
+            String hash1 = MAPPER.valueToTree(step1.output()).get("sha256").asText();
             System.out.println("Step 1 (extract_data) Hash: " + hash1);
 
-            JsonNode input2 = MAPPER.readTree("{\"text\":\"transformed record batch 1\"}");
-            JsonNode step2 = workflow.runStep("transform_data", "crypto.sha256", input2, 1, null, null, false, 0, 0.5, 2.0);
-            String hash2 = step2.get("output").get("sha256").asText();
+            var step2 = ops.workflowRunStep(WorkflowRunStepRequest.builder()
+                    .handle(store.handle()).workflowId(workflowId).stepName("transform_data").operation("crypto.sha256")
+                    .input(Map.of("text", "transformed record batch 1")).position(1L)
+                    .requiresApproval(false).retries(0L).backoffSeconds(0.5).backoffFactor(2.0).build());
+            String hash2 = MAPPER.valueToTree(step2.output()).get("sha256").asText();
             System.out.println("Step 2 (transform_data) Hash: " + hash2);
 
-            var steps = workflow.steps();
+            var steps = store.getWorkflowSteps(PersistenceWorkflowStepsRequest.builder().workflowId(workflowId).build()).steps();
             System.out.println("Workflow steps persisted in WAL: " + steps.size() + " completed steps.");
 
-            runControlFlow(ish);
+            runControlFlow(ops);
         }
     }
 
-    private static void runControlFlow(IshClient client) throws Exception {
+    private static void runControlFlow(Ops ops) throws Exception {
         System.out.println("\n=== Rust-routed fan-out, map, condition loop, and connector replay ===");
-        try (PersistenceStore store = PersistenceStore.fromConnector(client, new MemoryConnector(), "Memory", 128, "Reject");
-             DurableWorkflow workflow = new DurableWorkflow(client, "wf-control-flow-example", store).entry("start")) {
-            workflow.maxSteps(24).addStep("start", "noop").addStep("left", "left").addStep("right", "right")
-                .addJoinStep("join", "noop").addMapStep("map", "map_item", "items", "mapped", 2)
-                .addStep("draft", "increment", MAPPER.valueToTree(Map.of("max_visits", 4)))
-                .addStep("verify", "noop").addParallel("start", "left", "right")
+        try (PersistenceStore store = ops.openStorageConnector(PersistenceOpenConnectorRequest.builder()
+                .mode(PersistenceOpenConnectorRequestMode.MEMORY).capacity(128L)
+                .overflowPolicy(PersistenceOpenConnectorRequestOverflowPolicy.REJECT).build(), new MemoryConnector())) {
+            WorkflowGraph graph = new WorkflowGraphBuilder().entry("start").maxSteps(24L)
+                .addStep("start", "noop").addStep("left", "left").addStep("right", "right")
+                .addStep("join", "noop", n -> n.toBuilder().join(true).build())
+                .addMapFanOut("map", "map_item", n -> n.toBuilder().itemsPath("items").outputKey("mapped").maxConcurrency(2L).build())
+                .addStep("draft", "increment", n -> n.toBuilder().maxVisits(4L).build())
+                .addStep("verify", "noop").addParallelEdge("start", "left", "right")
                 .addEdge("left", "join").addEdge("right", "join").addEdge("join", "map")
                 .addEdge("map", "draft").addEdge("draft", "verify")
-                .addConditional("verify", MAPPER.readTree("[{\"when\":{\"op\":\"lt\",\"path\":\"score\",\"value\":1},\"to\":\"draft\"}]"), "END")
-                .setReducer("ordered", "append").setReducer("sum", "sum");
+                .setConditionalEdge("verify", ConditionalEdges.builder()
+                    .branches(List.of(ConditionalBranch.builder().when(Condition.lt("score", 1)).to("draft").build()))
+                    .default_("END").build())
+                .setReducer("ordered", StateReducer.APPEND).setReducer("sum", StateReducer.SUM)
+                .build();
             List<String> calls = new CopyOnWriteArrayList<>();
-            DurableWorkflow.StepHandler handler = (name, state) -> {
+            StepHandler handler = (name, state) -> {
                 calls.add(name);
                 return switch (name) {
-                    case "left" -> MAPPER.valueToTree(Map.of("ordered", List.of("left"), "sum", 1));
-                    case "right" -> MAPPER.valueToTree(Map.of("ordered", List.of("right"), "sum", 2));
+                    case "left" -> Map.of("ordered", List.of("left"), "sum", 1);
+                    case "right" -> Map.of("ordered", List.of("right"), "sum", 2);
                     case "map_item" -> state.path("item").deepCopy();
-                    case "increment" -> MAPPER.createObjectNode().put("score", state.path("score").asDouble() + 0.5);
-                    default -> MAPPER.createObjectNode();
+                    case "increment" -> Map.of("score", state.path("score").asDouble() + 0.5);
+                    default -> Map.of();
                 };
             };
-            JsonNode initial = MAPPER.readTree("{\"items\":[\"a\",\"b\",\"c\"],\"score\":0}");
-            JsonNode first = workflow.run(initial, handler);
+            var request = WorkflowGraphRunRequest.builder().handle(store.handle()).graph(graph)
+                .workflowId("wf-control-flow-example")
+                .initialState(Map.of("items", List.of("a", "b", "c"), "score", 0)).build();
+            WorkflowGraphRunResponse first = ops.workflowGraphRunHandlers(request, Map.of(), handler);
             int callsAfterFirst = calls.size();
-            JsonNode replay = workflow.run(initial, handler);
-            if (!first.path("state").equals(replay.path("state")) || calls.size() != callsAfterFirst)
+            WorkflowGraphRunResponse replay = ops.workflowGraphRunHandlers(request, Map.of(), handler);
+            JsonNode firstState = MAPPER.valueToTree(first.state());
+            if (!firstState.equals(MAPPER.valueToTree(replay.state())) || calls.size() != callsAfterFirst)
                 throw new IllegalStateException("workflow replay changed state or called steps again");
-            System.out.println("Connector-backed run: " + first.path("state"));
+            System.out.println("Connector-backed run: " + firstState);
             System.out.println("Replay callback additions: " + (calls.size() - callsAfterFirst));
         }
     }
 
-    private static final class MemoryConnector implements StorageConnector {
+    private static final class MemoryConnector implements IStorageConnector {
         private final Map<String, JsonNode> rows = new ConcurrentHashMap<>();
         private static String key(String collection, String key) { return collection + "/" + key; }
         public JsonNode get(String collection, String key) { JsonNode row = rows.get(key(collection, key)); return row == null ? null : row.deepCopy(); }
         public void put(String collection, String key, JsonNode record) { rows.put(key(collection, key), record.deepCopy()); }
-        public synchronized boolean putIfUnsigned(String collection, String key, JsonNode record, BigInteger expectedRevision) {
+        public synchronized boolean putIf(String collection, String key, JsonNode record, BigInteger expectedRevision) {
             String id = key(collection, key); JsonNode existing = rows.get(id);
             if (expectedRevision == null ? existing != null : existing == null || !new BigInteger(existing.path("revision").asText("-1")).equals(expectedRevision)) return false;
             rows.put(id, record.deepCopy()); return true;
         }
-        public List<JsonNode> queryWide(String collection, JsonNode filters, String orderBy, boolean descending, BigInteger limit) {
+        // Rust now applies filters, ordering and limits to scan() results (no query pushdown).
+        public List<JsonNode> scan(String collection) {
             List<JsonNode> found = new ArrayList<>();
-            rows.forEach((id, row) -> {
-                if (!id.startsWith(collection + "/")) return;
-                var fields = filters.fields(); boolean match = true;
-                while (fields.hasNext()) { var f = fields.next(); if (!row.path(f.getKey()).equals(f.getValue())) { match = false; break; } }
-                if (match) found.add(row.deepCopy());
-            });
-            return limit == null || limit.compareTo(BigInteger.valueOf(Long.MAX_VALUE)) > 0
-                    ? found : found.stream().limit(limit.longValue()).toList();
+            rows.forEach((id, row) -> { if (id.startsWith(collection + "/")) found.add(row.deepCopy()); });
+            return found;
         }
         public boolean delete(String collection, String key) { return rows.remove(key(collection, key)) != null; }
     }

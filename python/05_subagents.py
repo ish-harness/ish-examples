@@ -4,7 +4,7 @@ Demonstrates:
 - Synchronous isolated subagent handoff (zero context pollution in parent history)
 """
 import asyncio
-from ish import Agent, tool, OpenAICompatibleModel
+from ish import Agent, tool
 
 # 1. Specialized tools for subagents
 @tool
@@ -15,7 +15,7 @@ async def search_market_data(sector: str) -> str:
 # 2. Worker Subagents
 market_analyst = Agent(
     name="market_analyst",
-    model=OpenAICompatibleModel(),
+    model="gpt-4o-mini",
     instructions="You analyze market trends concisely in 2 sentences.",
     tools=[search_market_data],
 )
@@ -28,14 +28,14 @@ async def demo_sync_isolated_delegation():
     # Lead agent has market_analyst as an isolated subagent primitive
     lead = Agent(
         name="lead_strategist",
-        model=OpenAICompatibleModel(),
+        model="gpt-4o-mini",
         instructions="You are a lead strategist. Delegate market research to your market_analyst subagent.",
         subagents=[market_analyst],
     )
 
     prompt = "Give me an executive briefing on the Semiconductor market."
     print(f"\nUser: {prompt}\n")
-    res = await lead.run(prompt)
+    res = await lead.run_async(prompt)
     print(f"Lead Strategist Response:\n{res.content}")
     print(f"Parent conversation history turns: {len(res.history)}")
     print("Notice: Subagent tool calls and internal deliberations were isolated to the child!")

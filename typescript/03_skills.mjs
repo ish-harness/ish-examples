@@ -20,7 +20,7 @@ async function main() {
     // and when invoked from the TypeScript example directory.
     const skillsPath = resolve(dirname(fileURLToPath(import.meta.url)), "../python/skills");
     console.log(`Adding search path: ${skillsPath}`);
-    const res = catalog.addSearchPath(skillsPath);
+    const res = catalog.addSearchPath({ path: skillsPath });
     console.log(`Loaded skills (${res.loaded.length}):`, res.loaded);
 
     // List all skills (name, description pairs)
@@ -32,11 +32,11 @@ async function main() {
 
     // Search skills with query
     console.log("\nSearching skills for 'code'...");
-    const matched = catalog.search("code", 5);
+    const matched = catalog.search({ query: "code", limit: 5 });
     console.log("Matches:", matched);
 
     // Progressive catalog prompt generation
-    const prompt = catalog.catalogPrompt(5);
+    const prompt = catalog.getCatalogPrompt({ maxItems: 5 });
     console.log("\nGenerated System Catalog Prompt (Preview):");
     console.log(prompt.slice(0, 150) + "...\n");
 
@@ -44,7 +44,7 @@ async function main() {
     if (res.loaded.length > 0) {
       const target = res.loaded[0];
       console.log(`Activating skill: ${target}`);
-      const activation = catalog.activateCurrent(target, 5);
+      const activation = catalog.activate({ name: target, maxActive: 5 });
       console.log(`Active skills: ${activation.active_skills.join(", ")}`);
       console.log(`Instructions preview: "${activation.content.slice(0, 70)}..."`);
     }
@@ -55,4 +55,7 @@ async function main() {
   }
 }
 
-main().catch(console.error);
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

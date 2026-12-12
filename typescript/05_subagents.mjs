@@ -13,11 +13,11 @@ async function main() {
   try {
     // Context selection and prompt formatting are performed by Rust.
     const subSupport = new SubagentSupport(ish);
-    const prep = subSupport.prepareTask(
-      "Analyze market trends for semiconductors in Q3",
-      { macro_context: "Interest rates stable, supply chains normalized" },
-      { passByReference: true }
-    );
+    const prep = subSupport.prepareTask({
+      prompt: "Analyze market trends for semiconductors in Q3",
+      sourceData: [{ key: "macro_context", value: "Interest rates stable, supply chains normalized" }],
+      passByReference: true,
+    });
     console.log("1. Prepared Isolated Subagent Task Prompt:");
     console.log(`   "${prep.prompt}"`);
 
@@ -27,4 +27,7 @@ async function main() {
   }
 }
 
-main().catch(console.error);
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

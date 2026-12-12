@@ -10,7 +10,7 @@ Demonstrates:
 """
 import asyncio
 from pathlib import Path
-from ish import Agent, Subagent, tool, MemoryStore, SkillRegistry
+from ish import Agent, Subagent, tool, MemoryStore, SkillCatalog
 
 async def main():
     print("=" * 75)
@@ -19,13 +19,13 @@ async def main():
 
     # 1. Discover skills adhering to agentskills.io from disk
     skills_dir = Path(__file__).parent / "skills"
-    registry = SkillRegistry()
-    registry.add_search_path(str(skills_dir))
+    registry = SkillCatalog()
+    registry.add_search_path(path=str(skills_dir))
 
-    loaded = registry.list_skills()
+    loaded = registry.list()
     print(f"\n1. Discovered {len(loaded)} standard skills from {skills_dir}:")
-    for s in loaded:
-        print(f"   - {s.name}: {s.description}")
+    for name, description in loaded:
+        print(f"   - {name}: {description}")
 
     # 2. Level 1 Progressive Disclosure: Render system prompt catalog
     print("\n2. Level 1 Catalog (Rust-rendered text for caller-managed instructions):")
@@ -34,21 +34,21 @@ async def main():
     print("-" * 60)
 
     # 3. Level 2 Progressive Disclosure: On-demand instruction inspection
-    review_skill = registry.get("code-review")
+    review_dir = str(skills_dir / "code-review")
+    review_content = registry.get("code-review")
     print("\n3. Level 2 Inspection (Loaded through the Rust catalog):")
-    print(f"   Skill: {review_skill.name}")
-    print(f"   Instructions Preview:\n   {review_skill.content[:160]}...\n")
+    print("   Skill: code-review")
+    print(f"   Instructions Preview:\n   {review_content[:160]}...\n")
 
     # 4. Level 3 Progressive Disclosure: References & Script Resources
-    refs = registry.list_files(review_skill.directory, "references")
-    print(f"4. Level 3 References for '{review_skill.name}': {refs}")
+    refs = registry.list_files(skill_dir=review_dir, subdir="references")
+    print(f"4. Level 3 References for 'code-review': {refs}")
     if refs:
-        content = registry.read_reference(review_skill.directory, review_skill.name, refs[0])
+        content = registry.read_reference(skill_dir=review_dir, skill_name="code-review", relative_path=refs[0])
         print(f"   Reference Content ({refs[0]}):\n{content.strip()}\n")
 
-    analyst_skill = registry.get("data-analyst")
-    scripts = registry.list_files(analyst_skill.directory, "scripts")
-    print(f"   Level 3 Scripts for '{analyst_skill.name}': {scripts}")
+    scripts = registry.list_files(skill_dir=str(skills_dir / "data-analyst"), subdir="scripts")
+    print(f"   Level 3 Scripts for 'data-analyst': {scripts}")
     print("   Scripts are listed as skill resources; this example does not execute them.")
 
     # 5. Compose the loaded skill with the shared Agent inputs
@@ -73,7 +73,7 @@ async def main():
     # prompt and tools explicitly through the common Agent fields.
     memory = MemoryStore()
     memory.store("review_policy", "All pull requests must verify security invariants.")
-    active_review = registry.activate_current("code-review")
+    active_review = registry.activate("code-review")
     instructions = "\n\n".join(
         part for part in (active_review.content, memory.get_system_prompt_block()) if part
     )
@@ -81,19 +81,19 @@ async def main():
     # Agent equipped with explicit tools, prompt instructions, and subagents.
     agent = Agent(
         name="lead_reviewer",
-        tools=[run_static_analysis, *memory.get_tools()],
+        tools=[run_static_analysis, *memory.agent_tools()],
         subagents=[sec_analyst],
         instructions=instructions,
     )
 
     print(f"   Agent Name:       {agent.name}")
-    print(f"   Available Skills: {[s.name for s in registry.list_skills()]}")
+    print(f"   Available Skills: {[name for name, _ in registry.list()]}")
     print("   Agent configured with the explicitly supplied tools and subagent.")
 
     # 6. Simulating execution: SkillCatalog handles content; Agent handles tools
     print("\n6. Simulating Model Action Sequence Guided by Skill:")
     checklist = registry.read_reference(
-        review_skill.directory, review_skill.name, "references/checklist.md"
+        skill_dir=review_dir, skill_name="code-review", relative_path="references/checklist.md"
     )
     print(f"   -> SkillCatalog loads Level 3 checklist:\n{checklist[:180]}...\n")
 

@@ -35,7 +35,7 @@ async function main() {
       port: 0, // ephemeral port
     });
 
-    const addr = await server.listen();
+    const addr = await server.start();
     console.log(`1. Agent HTTP Server listening at http://${addr.host}:${addr.port}`);
 
     // 3. Test GET /health
@@ -54,7 +54,7 @@ async function main() {
     const runJson = await runRes.json();
     console.log("   Run response:", runJson);
 
-    await server.close();
+    await server.stop();
     console.log("\nAgent HTTP Server closed.");
     console.log("Streaming & Server example verified successfully!");
   } finally {
@@ -62,4 +62,7 @@ async function main() {
   }
 }
 
-main().catch(console.error);
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

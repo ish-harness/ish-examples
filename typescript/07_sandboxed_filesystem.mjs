@@ -19,34 +19,34 @@ async function main() {
   const ish = new IshClient();
 
   try {
-    const sandbox = new Sandbox(ish, tempDir);
+    const sandbox = new Sandbox(ish, { rootDir: tempDir });
     console.log(`1. Initialized Sandbox root at: ${tempDir}`);
     console.log(`   Kernel isolation backend: ${sandbox.kernelIsolationBackend ?? "standard-chroot"}`);
 
     // Write file inside sandbox
-    const writeRes = sandbox.writeFile("config.json", JSON.stringify({ version: "1.0", env: "production" }));
+    const writeRes = sandbox.writeFile({ path: "config.json", content: JSON.stringify({ version: "1.0", env: "production" }) });
     console.log(`\n2. Written file:\n   ${writeRes}`);
 
     // Read file
-    const content = sandbox.readFile("config.json");
+    const content = sandbox.readFile({ path: "config.json" });
     console.log(`\n3. Read file content:\n   ${content}`);
 
     // Edit file
-    const editRes = sandbox.editFile("config.json", "production", "staging");
+    const editRes = sandbox.editFile({ path: "config.json", target: "production", replacement: "staging" });
     console.log(`\n4. Edited file:\n   ${editRes}`);
 
     // Verify edit
-    const updated = sandbox.readFile("config.json");
+    const updated = sandbox.readFile({ path: "config.json" });
     console.log(`   Updated content: ${updated.trim()}`);
 
     // Grep inside sandbox
-    const grepRes = sandbox.grep("staging");
+    const grepRes = sandbox.grep({ query: "staging" });
     console.log(`\n5. Grep search result:\n   ${grepRes.trim()}`);
 
     // Prevent Path Traversal
     console.log("\n6. Testing path traversal protection (../../):");
     try {
-      sandbox.readFile("../../etc/passwd");
+      sandbox.readFile({ path: "../../etc/passwd" });
       console.error("FAIL: Sandbox allowed reading outside root!");
     } catch (err) {
       console.log(`   Blocked securely: ${err.message}`);
@@ -62,4 +62,7 @@ async function main() {
   }
 }
 
-main().catch(console.error);
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

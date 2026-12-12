@@ -9,7 +9,8 @@
  */
 
 import { IshClient, MemoryStore, AgentsMdMemory } from "ish-harness";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 async function main() {
   console.log("=== ISH TypeScript Scoped Memory & AGENTS.md ===");
@@ -19,31 +20,31 @@ async function main() {
     // 1. Rust-backed scoped in-memory store
     const store = new MemoryStore(ish);
 
-    store.store("user_name", "Dr. Eleanor Vance", "user");
-    store.store("preferred_format", "Bullet points with LaTeX math", "user");
-    store.store("db_host", "prod-cluster.internal:5432", "global");
-    store.store("session_context", "Debugging memory leak in worker pool", "thread");
+    store.store({ key: "user_name", content: "Dr. Eleanor Vance", scope: "user" });
+    store.store({ key: "preferred_format", content: "Bullet points with LaTeX math", scope: "user" });
+    store.store({ key: "db_host", content: "prod-cluster.internal:5432", scope: "global" });
+    store.store({ key: "session_context", content: "Debugging memory leak in worker pool", scope: "thread" });
 
     console.log("1. Stored memories across scopes (user, global, thread).");
 
     // 2. Direct recall by key
-    const userName = store.get("user_name", "user");
-    const dbHost = store.get("db_host", "global");
+    const userName = store.get({ key: "user_name", scope: "user" });
+    const dbHost = store.get({ key: "db_host", scope: "global" });
     console.log("\n2. Direct memory recall by key:");
     console.log(`   user:user_name -> '${userName}'`);
     console.log(`   global:db_host -> '${dbHost}'`);
 
     // 3. Search memories across scopes
     console.log("\n3. Searching memories for 'cluster' across scopes:");
-    const searchRes = store.search("cluster");
-    for (const entry of searchRes.entries) {
+    const searchRes = store.search({ query: "cluster" });
+    for (const entry of searchRes.results) {
       console.log(` - [${entry.scope}] ${entry.key}: ${entry.content}`);
     }
 
     // 4. AGENTS.md Memory Loading
     console.log("\n4. Loading AGENTS.md open standard repository memory:");
-    const agentsMdPath = resolve("AGENTS.md");
-    const agentsMd = new AgentsMdMemory(ish, agentsMdPath);
+    const agentsMdPath = resolve(dirname(fileURLToPath(import.meta.url)), "../AGENTS.md");
+    const agentsMd = new AgentsMdMemory(ish, { path: agentsMdPath });
     const content = agentsMd.load();
     console.log(`Loaded AGENTS.md preview (${content.length} chars):\n"${content.slice(0, 120)}..."`);
 
@@ -55,4 +56,7 @@ async function main() {
   }
 }
 
-main().catch(console.error);
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

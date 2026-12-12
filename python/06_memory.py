@@ -9,7 +9,7 @@ Demonstrates:
 import asyncio
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from ish import Agent, AgentsMdMemory, MemoryStore, OpenAICompatibleModel
+from ish import Agent, AgentsMdMemory, MemoryStore
 
 async def demo_scoped_memory():
     print("=" * 70)
@@ -36,15 +36,15 @@ async def demo_scoped_memory():
     print(f"   user:preferred_format -> '{fmt}'")
 
     print("\n3. Substring search across all scopes:")
-    results = store.search("cluster")
+    results = store.search("cluster")["results"]
     for r in results:
-        print(f"   Found [{r['scope'].upper()}] {r['key']} = {r['value']}")
+        print(f"   Found [{r['scope'].upper()}] {r['key']} = {r['content']}")
 
     # 4. Integrate memory through the common Agent fields
     print("\n4. Attaching Rust-generated memory instructions and tools explicitly:")
     agent = Agent(
         name="memory_assistant",
-        model=OpenAICompatibleModel(),
+        model="gpt-4o-mini",
         instructions="\n\n".join(
             part
             for part in (
@@ -53,12 +53,12 @@ async def demo_scoped_memory():
             )
             if part
         ),
-        tools=store.get_tools(),
+        tools=store.agent_tools(),
     )
 
     prompt = "What is my preferred output format?"
     print(f"\nUser: {prompt}")
-    print("Agent tools:", [item.name for item in store.get_tools()])
+    print("Agent tools:", [item.name for item in store.agent_tools()])
     print("The example does not call a model; run the Agent with the prompt above to use these tools.")
     agent.close()
     store.close()

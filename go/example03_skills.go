@@ -3,13 +3,13 @@ package main
 import (
 	"fmt"
 
-	"github.com/ish-harness/ish-harness/sdks/go"
+	"github.com/ish-harness/ish-harness/sdks/go/ish"
 )
 
 func run03Skills() error {
 	fmt.Println("=== Example 03: Progressive Skills ===")
 
-	client, err := ish.NewClient()
+	client, err := ish.Open("")
 	if err != nil {
 		return err
 	}
@@ -23,13 +23,13 @@ func run03Skills() error {
 
 	skillsDir := resolveSkillsDir()
 	if skillsDir != "" {
-		res, err := catalog.AddSearchPath(skillsDir)
+		res, err := catalog.AddSearchPath(ish.SkillsAddSearchPathRequest{Path: &skillsDir})
 		if err != nil {
 			return err
 		}
 		fmt.Printf("Loaded skills from %s: %v\n", skillsDir, res.Loaded)
 	} else {
-		if err := catalog.Register("code-review", "Review code diffs for correctness", "# Code Review\nCheck invariants and tests."); err != nil {
+		if err := catalog.Register(ish.SkillsRegisterRequest{Name: new("code-review"), Description: new("Review code diffs for correctness"), Content: new("# Code Review\nCheck invariants and tests.")}); err != nil {
 			return err
 		}
 		fmt.Println("Registered inline fallback skill: code-review")
@@ -41,8 +41,7 @@ func run03Skills() error {
 	}
 	fmt.Printf("Total Skills Registered: %d\n", len(entries))
 
-	limit := 5
-	prompt, err := catalog.GetCatalogPrompt(&limit, "")
+	prompt, err := catalog.GetCatalogPrompt(ish.SkillsPromptRequest{MaxItems: new(int64(5))})
 	if err != nil {
 		return err
 	}
