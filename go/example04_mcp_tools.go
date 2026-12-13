@@ -10,7 +10,7 @@ import (
 func run04McpTools() error {
 	fmt.Println("=== Example 04: Model Context Protocol (MCP) ===")
 
-	client, err := ish.Open("")
+	client, err := ish.NewClient("")
 	if err != nil {
 		return err
 	}

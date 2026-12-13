@@ -13,7 +13,7 @@ public static class Example05_Subagents
         var prep = ish.SubagentTaskPrepare(new SubagentTaskPrepareRequest
         {
             Prompt = "Analyze Q3 hardware margins",
-            SourceDataMap = new Dictionary<string, string> { ["macro"] = "positive" },
+            SourceData = [new SubagentTaskPrepareRequestSourceDataItem { Key = "macro", Value = "positive" }],
             PassByReference = true,
         });
         Console.WriteLine($"Subagent Prepared Task:\n\"{prep.Prompt[..Math.Min(90, prep.Prompt.Length)]}...\"");

@@ -10,7 +10,7 @@ import (
 func run08ApprovalGates() error {
 	fmt.Println("=== Example 08: Interactive Approval Gates ===")
 
-	client, err := ish.Open("")
+	client, err := ish.NewClient("")
 	if err != nil {
 		return err
 	}
@@ -31,9 +31,9 @@ func run08ApprovalGates() error {
 		Input:            input,
 		RequiresApproval: new(true),
 	}
-	deployFn := func(_ context.Context, _ any) (any, error) {
+	deployFn := ish.ExecutorFunc(func(_ context.Context, _ any) (any, error) {
 		return map[string]any{"deployed": true, "version": "1.2.3"}, nil
-	}
+	})
 
 	pending, err := client.WorkflowCallbackStepRunHandler(context.Background(), req, deployFn)
 	if err != nil {

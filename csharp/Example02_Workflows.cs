@@ -47,9 +47,9 @@ public static class Example02_Workflows
         }, new MemoryConnector());
         var graph = new WorkflowGraphBuilder().Entry("start").MaxSteps(24)
             .AddStep("start", "noop").AddStep("left", "left").AddStep("right", "right")
-            .AddStep("join", "noop", node => node with { Join = true })
-            .AddMapFanOut("map", "map_item", node => node with { ItemsPath = "items", OutputKey = "mapped", MaxConcurrency = 2 })
-            .AddStep("draft", "increment", node => node with { MaxVisits = 4 })
+            .AddNode(new GraphNode { Id = "join", Handler = "noop", Kind = GraphNodeKind.Step, Join = true })
+            .AddNode(new GraphNode { Id = "map", Handler = "map_item", Kind = GraphNodeKind.MapFanOut, ItemsPath = "items", OutputKey = "mapped", MaxConcurrency = 2 })
+            .AddNode(new GraphNode { Id = "draft", Handler = "increment", Kind = GraphNodeKind.Step, MaxVisits = 4 })
             .AddStep("verify", "noop").AddParallelEdge("start", "left", "right")
             .AddEdge("left", "join").AddEdge("right", "join").AddEdge("join", "map")
             .AddEdge("map", "draft").AddEdge("draft", "verify")

@@ -11,8 +11,8 @@ import java.nio.file.Path;
 public final class Example06_Memory {
     public static void main(String[] args) {
         Path library = NativeHelper.resolveLibrary(args);
-        try (IshClient ish = new IshClient(library);
-             MemoryStore memory = new MemoryStore(ish.ops(), MemoryCreateRequest.builder().defaultScope("global").build(), null)) {
+        try (IshClient ish = new IshClient(library.toString());
+             MemoryStore memory = new MemoryStore(ish, MemoryCreateRequest.builder().defaultScope("global").build(), null)) {
             System.out.println("=== [06] ISH Java Scoped MemoryStore & AGENTS.md ===");
             memory.store(MemoryStoreRequest.builder().key("db_host").content("prod-cluster.internal:5432").scope("global").build());
             memory.store(MemoryStoreRequest.builder().key("preferred_lang").content("Java 25 Panama").scope("user").build());

@@ -9,9 +9,9 @@ import java.nio.file.Path;
 public final class Example01_Quickstart {
     public static void main(String[] args) {
         Path library = NativeHelper.resolveLibrary(args);
-        try (IshClient ish = new IshClient(library)) {
+        try (IshClient ish = new IshClient(library.toString())) {
             System.out.println("=== [01] ISH Java Quickstart & Universal Blackboard Context ===");
-            try (ContextStore context = new ContextStore(ish.ops())) {
+            try (ContextStore context = new ContextStore(ish)) {
                 context.set(ContextSetRequest.builder().key("mission_objective").value("Analyze quarterly energy consumption patterns").build());
                 context.set(ContextSetRequest.builder().key("status_flag").value("READY_FOR_EVALUATION").build());
 

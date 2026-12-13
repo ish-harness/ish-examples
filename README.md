@@ -56,19 +56,19 @@ The other languages use the same numbering and file name pattern:
 
 | Language | Version | Package |
 | :--- | :--- | :--- |
-| Python | 3.11+ | `ish-harness` 0.1.3 (PyPI) |
-| TypeScript | Node.js 22+ | `ish-harness` 0.1.3 (npm) |
+| Python | 3.11+ | `ish-harness` 0.1.4 (PyPI) |
+| TypeScript | Node.js 22+ | `ish-harness` 0.1.4 (npm) |
 | Rust | 1.97+ | `ish-harness` crate |
 | Go | 1.26+ | `github.com/ish-harness/ish-harness/sdks/go/ish` |
 | C# | .NET 10+ | `Ish.Harness` |
-| Java | JDK 25+ | `io.github.ish-harness:ish-harness` 0.1.3 |
+| Java | JDK 25+ | `io.github.ish-harness:ish-harness` 0.1.4 |
 
 ### Model provider keys
 
-Most examples run offline. These ones call a live model and need `OPENAI_API_KEY`:
+Every example runs offline. These ones can also call a live model by name (for example `"gpt-4o-mini"`) when `OPENAI_API_KEY` is set:
 
-- Python: `01_quickstart.py`, `05_subagents.py`, `09_streaming_and_server.py`
-- TypeScript: the live model turn in `01_quickstart.mjs` (skipped when the key is not set)
+- Python: `01_quickstart.py`, `05_subagents.py`, `09_streaming_and_server.py` (a scripted host model answers when the key is not set)
+- TypeScript, Java: the live model turn in the quickstart (skipped when the key is not set)
 
 ---
 
@@ -103,11 +103,11 @@ mvn -f ../ish-harness/sdks/java/pom.xml install -DskipTests
 What to know about this setup:
 
 - **Native library:** on Linux use `libish_core.so`; on Windows use `ish_core.dll`.
-- **Same revision:** the native library must come from the same ish-harness revision as the SDK sources. The SDKs require ABI 1.118 or newer.
+- **Same revision:** the native library must come from the same ish-harness revision as the SDK sources. The SDKs require C ABI 2.0 or newer (467 operations).
 - **`ISH_NATIVE_LIBRARY`:** Python, Go, C#, and Java load the library from this variable in a source checkout. Python uses `ctypes`; Go uses cgo; C# uses P/Invoke; Java uses the FFM API.
 - **TypeScript:** `npm run build:native` builds `ish-core` and copies `libish_core` into the SDK's `native/<platform>/` folder, so `ISH_NATIVE_LIBRARY` is optional.
 - **Rust:** uses the sibling crates through Cargo path dependencies.
-- **Java version:** `java/pom.xml` depends on SDK version 0.1.3, so the sibling checkout's Java SDK must be at 0.1.3.
+- **Java version:** `java/pom.xml` depends on SDK version 0.1.4, so the sibling checkout's Java SDK must be at 0.1.4.
 
 ---
 
@@ -116,7 +116,7 @@ What to know about this setup:
 Install from PyPI. Example 09 also needs `httpx` for its HTTP client calls.
 
 ```bash
-pip install ish-harness==0.1.3 httpx
+pip install ish-harness==0.1.4 httpx
 python python/02_workflows.py
 ```
 

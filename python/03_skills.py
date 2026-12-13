@@ -10,7 +10,7 @@ Demonstrates:
 """
 import asyncio
 from pathlib import Path
-from ish import Agent, Subagent, tool, MemoryStore, SkillCatalog
+from ish import Agent, AgentRequest, Subagent, tool, MemoryStore, SkillCatalog
 
 async def main():
     print("=" * 75)
@@ -79,14 +79,14 @@ async def main():
     )
 
     # Agent equipped with explicit tools, prompt instructions, and subagents.
-    agent = Agent(
-        name="lead_reviewer",
+    agent = Agent(request=AgentRequest(
+        agent_name="lead_reviewer",
         tools=[run_static_analysis, *memory.agent_tools()],
         subagents=[sec_analyst],
         instructions=instructions,
-    )
+    ))
 
-    print(f"   Agent Name:       {agent.name}")
+    print("   Agent Name:       lead_reviewer")
     print(f"   Available Skills: {[name for name, _ in registry.list()]}")
     print("   Agent configured with the explicitly supplied tools and subagent.")
 
@@ -107,7 +107,6 @@ async def main():
     mem_res = memory.get("review_policy")
     print(f"   -> Memory lookup result: {mem_res}")
 
-    agent.close()
     memory.close()
     registry.close()
 

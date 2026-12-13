@@ -19,7 +19,7 @@ public static class Example01_Quickstart
         var formattedList = context.ListFormatted();
         Console.WriteLine("\nActive Blackboard Entries:\n" + formattedList);
 
-        var tools = AgentTool.FromDescriptors(context.AgentTools(new ContextAgentToolsRequest { AgentName = "analyst" }));
+        var tools = Tool.FromDescriptors(context.AgentTools(new ContextAgentToolsRequest { AgentName = "analyst" }));
         Console.WriteLine($"Exported {tools.Count} native progressive context tools for LLM reasoning.");
     }
 }

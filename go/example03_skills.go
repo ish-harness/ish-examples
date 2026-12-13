@@ -9,7 +9,7 @@ import (
 func run03Skills() error {
 	fmt.Println("=== Example 03: Progressive Skills ===")
 
-	client, err := ish.Open("")
+	client, err := ish.NewClient("")
 	if err != nil {
 		return err
 	}

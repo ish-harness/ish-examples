@@ -11,12 +11,12 @@ public final class Quickstart {
         System.out.println("=== ISH Java SDK Quickstart (JDK 25+ Panama FFM) ===");
 
         Path library = NativeHelper.resolveLibrary(args);
-        try (IshClient ish = new IshClient(library)) {
+        try (IshClient ish = new IshClient(library.toString())) {
             System.out.println("Connected to ISH Native Core via Panama FFM API.");
 
             // 1. Universal Blackboard Working Memory
             System.out.println("\n[1] Initializing Universal Blackboard working state...");
-            try (ContextStore context = new ContextStore(ish.ops())) {
+            try (ContextStore context = new ContextStore(ish)) {
                 context.set(ContextSetRequest.builder().key("user_role").value("Data Platform Engineer").build());
                 context.set(ContextSetRequest.builder().key("active_cluster").value("us-east-1.prod.analytics").build());
 
@@ -33,7 +33,7 @@ public final class Quickstart {
                     "gpt-4o-mini",
                     "You are a helpful assistant.",
                     "Hello from Java!")
-                    .provider("openai_chat")
+                    .model("gpt-4o-mini")
                     .maxTurns(3);
 
             if (System.getenv("OPENAI_API_KEY") != null && !System.getenv("OPENAI_API_KEY").isEmpty()) {

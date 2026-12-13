@@ -9,7 +9,7 @@ Demonstrates:
 import asyncio
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from ish import Agent, AgentsMdMemory, MemoryStore
+from ish import Agent, AgentRequest, AgentsMdMemory, MemoryStore
 
 async def demo_scoped_memory():
     print("=" * 70)
@@ -42,8 +42,8 @@ async def demo_scoped_memory():
 
     # 4. Integrate memory through the common Agent fields
     print("\n4. Attaching Rust-generated memory instructions and tools explicitly:")
-    agent = Agent(
-        name="memory_assistant",
+    agent = Agent(request=AgentRequest(
+        agent_name="memory_assistant",
         model="gpt-4o-mini",
         instructions="\n\n".join(
             part
@@ -54,13 +54,12 @@ async def demo_scoped_memory():
             if part
         ),
         tools=store.agent_tools(),
-    )
+    ))
 
     prompt = "What is my preferred output format?"
     print(f"\nUser: {prompt}")
     print("Agent tools:", [item.name for item in store.agent_tools()])
     print("The example does not call a model; run the Agent with the prompt above to use these tools.")
-    agent.close()
     store.close()
 
 def demo_agents_md(directory: Path):

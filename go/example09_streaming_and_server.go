@@ -9,7 +9,7 @@ import (
 func run09StreamingAndServer() error {
 	fmt.Println("=== Example 09: Streaming & Server Policy ===")
 
-	client, err := ish.Open("")
+	client, err := ish.NewClient("")
 	if err != nil {
 		return err
 	}

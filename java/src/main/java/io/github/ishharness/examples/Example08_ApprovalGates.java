@@ -1,23 +1,21 @@
 package io.github.ishharness.examples;
 
+import io.github.ishharness.Callbacks;
 import io.github.ishharness.IshClient;
-import io.github.ishharness.Ops;
 import io.github.ishharness.PersistenceStore;
 import io.github.ishharness.WorkflowApproveRequest;
 import io.github.ishharness.WorkflowCallbackStepRunRequest;
 import io.github.ishharness.WorkflowCallbackStepRunResponse;
-import io.github.ishharness.WorkflowStepCancellationToken;
 import java.nio.file.Path;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
 
 public final class Example08_ApprovalGates {
     public static void main(String[] args) throws Exception {
         Path library = NativeHelper.resolveLibrary(args);
-        try (IshClient ish = new IshClient(library);
-             PersistenceStore store = new PersistenceStore(ish.ops())) {
+        try (IshClient ish = new IshClient(library.toString());
+             PersistenceStore store = new PersistenceStore(ish)) {
             System.out.println("=== [08] ISH Java Durable Approval Gates & Resumption ===");
-            Ops ops = ish.ops();
+            IshClient ops = ish;
             var step = WorkflowCallbackStepRunRequest.builder()
                     .handle(store.handle()).workflowId("wf-deploy-java").stepName("deploy").stepKey("deploy")
                     .input(Map.of("target", "cluster-us-east"))
@@ -38,7 +36,6 @@ public final class Example08_ApprovalGates {
     }
 
     private static WorkflowCallbackStepRunResponse runDeploy(IshClient ish, WorkflowCallbackStepRunRequest step) {
-        return ish.runWorkflowStepAsync(step, (input, cancel) -> CompletableFuture.completedFuture(input),
-                new WorkflowStepCancellationToken()).toCompletableFuture().join();
+        return ish.workflowCallbackStepRunHandler(step, (Callbacks.JsonHandler) input -> input);
     }
 }

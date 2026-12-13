@@ -9,7 +9,7 @@ import (
 func run05Subagents() error {
 	fmt.Println("=== Example 05: Isolated Subagents & Fleet ===")
 
-	client, err := ish.Open("")
+	client, err := ish.NewClient("")
 	if err != nil {
 		return err
 	}
@@ -19,11 +19,11 @@ func run05Subagents() error {
 		Prompt:               "Analyze Q3 hardware margins",
 		PassByReference:      new(true),
 		SubagentInstructions: new("Focus on quarter-over-quarter changes."),
+		SourceData: []ish.SubagentTaskPrepareRequestSourceDataItem{
+			{Key: "macro", Value: "positive"},
+			{Key: "q3_margins", Value: "41.8% gross margin"},
+		},
 	}
-	req.SetSourceDataMap(map[string]string{
-		"macro":      "positive",
-		"q3_margins": "41.8% gross margin",
-	})
 
 	prep, err := client.SubagentTaskPrepare(req)
 	if err != nil {
