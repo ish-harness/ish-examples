@@ -11,7 +11,7 @@ import (
 func run11CliCodingAgent() error {
 	fmt.Println("=== Example 11: Sandboxed Workspace Editing ===")
 
-	client, err := ish.Open("")
+	client, err := ish.NewClient("")
 	if err != nil {
 		return err
 	}

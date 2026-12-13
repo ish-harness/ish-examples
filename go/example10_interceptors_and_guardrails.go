@@ -9,13 +9,13 @@ import (
 func run10InterceptorsAndGuardrails() error {
 	fmt.Println("=== Example 10: Guardrails & Metrics ===")
 
-	client, err := ish.Open("")
+	client, err := ish.NewClient("")
 	if err != nil {
 		return err
 	}
 	defer client.Close()
 
-	checker, _, err := client.GuardrailCreateHandle(ish.GuardrailCreateRequest{
+	checker, err := ish.NewGuardrailChecker(client, ish.GuardrailCreateRequest{
 		DeniedCommands:  []string{"rm -rf", "drop database"},
 		BlockedKeywords: []string{"API_SECRET_KEY"},
 	})
@@ -28,29 +28,29 @@ func run10InterceptorsAndGuardrails() error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Safe check violation: %v\n", safeViolation.Violation)
+	fmt.Printf("Safe check violation: %v\n", safeViolation)
 
 	badViolation, err := checker.Check(ish.GuardrailCheckRequest{Payload: "rm -rf /data"})
 	if err != nil {
 		return err
 	}
-	if v := badViolation.Violation; v != nil {
+	if v := badViolation; v != nil {
 		fmt.Printf("Blocked violation [%v]: %v\n", v.Type, v.Message)
 	}
 
-	metrics, _, err := client.MetricsCreateHandle(ish.MetricsCreateRequest{})
+	metrics, err := ish.NewMetricsInterceptor(client)
 	if err != nil {
 		return err
 	}
 	defer metrics.Close()
 
-	if _, err := metrics.RecordCall(ish.MetricsRecordCallRequest{EntityType: new("tool"), DurationMs: new(15.5)}); err != nil {
+	if err := metrics.RecordCall(ish.MetricsRecordCallRequest{EntityType: new("tool"), DurationMs: new(15.5)}); err != nil {
 		return err
 	}
-	if _, err := metrics.RecordCall(ish.MetricsRecordCallRequest{EntityType: new("agent"), DurationMs: new(102.3)}); err != nil {
+	if err := metrics.RecordCall(ish.MetricsRecordCallRequest{EntityType: new("agent"), DurationMs: new(102.3)}); err != nil {
 		return err
 	}
-	snap, err := metrics.Snapshot(ish.MetricsSnapshotRequest{})
+	snap, err := metrics.Snapshot()
 	if err != nil {
 		return err
 	}

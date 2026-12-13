@@ -9,7 +9,7 @@ import (
 func run01Quickstart() error {
 	fmt.Println("=== Example 01: Quickstart & Context ===")
 
-	client, err := ish.Open("")
+	client, err := ish.NewClient("")
 	if err != nil {
 		return err
 	}

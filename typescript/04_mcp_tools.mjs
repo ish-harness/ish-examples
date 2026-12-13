@@ -2,30 +2,31 @@
  * Example 04: Model Context Protocol (MCP) Integration in TypeScript
  *
  * Demonstrates:
- * 1. Generating compliant JSON-RPC 2.0 MCP requests via Rust McpProtocol
+ * 1. Generating compliant JSON-RPC 2.0 MCP requests via the Rust MCP operations
  * 2. Simulating MCP server dispatch with capabilities and tools
  * 3. Extracting and parsing tool results through the native runtime
  */
 
-import { IshClient, McpProtocol } from "ish-harness";
+import { IshClient } from "ish-harness";
 
 async function main() {
   console.log("=== ISH TypeScript MCP Tools Integration ===");
 
   const ish = new IshClient();
   try {
-    const protocol = new McpProtocol(ish);
-
     // 1. Build an initialize request via native protocol
-    const initReq = protocol.clientRequest(1, "initialize", {
-      protocolVersion: "2024-11-05",
-      capabilities: {},
-      clientInfo: { name: "ish-ts-client", version: "1.0.0" },
+    const initReq = ish.mcpClientRequest({
+      id: 1,
+      method: "initialize",
+      params: { capabilities: {} },
+      protocol_version: "2024-11-05",
+      client_name: "ish-ts-client",
+      client_version: "1.0.0",
     });
     console.log("1. Generated MCP initialize request:", JSON.stringify(initReq));
 
     // 2. Server dispatch for tools/list
-    const toolsListReq = protocol.clientRequest(2, "tools/list", {});
+    const toolsListReq = ish.mcpClientRequest({ id: 2, method: "tools/list", params: {} });
     const serverTools = [
       {
         name: "calculate_tax",
@@ -41,19 +42,20 @@ async function main() {
       }
     ];
 
-    const dispatchRes = protocol.serverDispatch(toolsListReq, {
-      serverName: "tax-mcp-service",
-      serverVersion: "1.0.0",
+    const dispatchRes = ish.mcpServerDispatch({
+      request: toolsListReq,
+      server_name: "tax-mcp-service",
+      server_version: "1.0.0",
       tools: serverTools,
     });
     console.log("\n2. Server dispatched tools/list response:");
-    const discovered = protocol.tools(dispatchRes.response.result);
+    const discovered = ish.mcpClientTools({ result: dispatchRes.response.result }).tools;
     console.log("Discovered Tools:", discovered);
 
     // 3. Complete tool execution response
-    const toolCallRes = protocol.completeTool(3, "Tax calculated: $12.38 (8.25% on $150.00)");
+    const toolCallRes = ish.mcpServerCompleteTool({ id: 3, text: "Tax calculated: $12.38 (8.25% on $150.00)" });
     console.log("\n3. Formatted MCP Tool Result:", JSON.stringify(toolCallRes));
-    const extractedText = protocol.toolText(toolCallRes.result);
+    const extractedText = ish.mcpClientToolText({ result: toolCallRes.result }).text;
     console.log("Extracted Tool Text:", extractedText);
 
     console.log("\nMCP Tools integration verified successfully!");

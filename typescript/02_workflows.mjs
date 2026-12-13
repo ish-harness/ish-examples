@@ -5,7 +5,7 @@
  * memoization, exponential backoff retries, and SQLite WAL recovery.
  */
 
-import { IshClient, DurableWorkflow, openStorageConnector, workflowCondition } from "ish-harness";
+import { IshClient, DurableWorkflow, Condition } from "ish-harness";
 
 class MemoryConnector {
   rows = new Map();
@@ -28,28 +28,24 @@ class MemoryConnector {
 
 async function runControlFlowExample(client) {
   console.log("\n=== Rust-routed fan-out, map, condition loop, and connector replay ===");
-  const store = openStorageConnector(client, new MemoryConnector(), { mode: "Memory" });
-  const wf = DurableWorkflow.withPersistenceStore(store, "wf-control-flow-example").entry("start").maxSteps(24)
-    .addStep("start", "noop").addStep("left", "left").addStep("right", "right")
-    .addJoinStep("join", "noop").addMapStep("map", "map_item", "items", "mapped", 2)
-    .addStep("draft", "increment", { max_visits: 4 }).addStep("verify", "noop")
+  const store = client.openStorageConnector(new MemoryConnector(), { mode: "Memory" });
+  const calls = [];
+  const step = (name, fn) => async (state) => { calls.push(name); return fn(state); };
+  const wf = new DurableWorkflow(client, "wf-control-flow-example", { persistence: store }).entry("start").maxSteps(24)
+    .addStep("start", step("noop", () => ({}))).addStep("left", step("left", () => ({ ordered: ["left"], sum: 1 })))
+    .addStep("right", step("right", () => ({ ordered: ["right"], sum: 2 })))
+    .addJoinStep("join", step("noop", () => ({})))
+    .addMapStep("map", step("map_item", async (state) => { await new Promise((resolve) => setTimeout(resolve, 2)); return state.item; }), "items", "mapped", 2)
+    .addStep("draft", step("increment", (state) => ({ score: Number(state.score ?? 0) + 0.5 })), { maxVisits: 4 })
+    .addStep("verify", step("noop", () => ({})))
     .addParallel("start", "left", "right").addEdge("left", "join").addEdge("right", "join")
     .addEdge("join", "map").addEdge("map", "draft").addEdge("draft", "verify")
-    .addConditional("verify", [{ when: workflowCondition.lt("score", 1), to: "draft" }], "END")
+    .addConditional("verify", [{ when: Condition.lt("score", 1), to: "draft" }], "END")
     .setReducer("ordered", "append").setReducer("sum", "sum");
-  const calls = [];
-  const handle = async (name, state) => {
-    calls.push(name);
-    if (name === "left") return { ordered: ["left"], sum: 1 };
-    if (name === "right") return { ordered: ["right"], sum: 2 };
-    if (name === "map_item") { await new Promise((resolve) => setTimeout(resolve, 2)); return state.item; }
-    if (name === "increment") return { score: Number(state.score ?? 0) + 0.5 };
-    return {};
-  };
   const initial = { items: ["a", "b", "c"], score: 0 };
   try {
-    const first = await wf.runAsync(initial, handle), afterFirst = calls.length;
-    const replay = await wf.runAsync(initial, handle);
+    const first = await wf.runAsync(initial), afterFirst = calls.length;
+    const replay = await wf.runAsync(initial);
     if (JSON.stringify(replay.state) !== JSON.stringify(first.state) || calls.length !== afterFirst)
       throw new Error("durable workflow replay re-executed completed callbacks");
     console.log("Connector-backed run:", first.state);

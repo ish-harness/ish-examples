@@ -10,8 +10,8 @@ import java.nio.file.Path;
 public final class Example03_Skills {
     public static void main(String[] args) {
         Path library = NativeHelper.resolveLibrary(args);
-        try (IshClient ish = new IshClient(library);
-             SkillCatalog catalog = new SkillCatalog(ish.ops())) {
+        try (IshClient ish = new IshClient(library.toString());
+             SkillCatalog catalog = new SkillCatalog(ish)) {
             System.out.println("=== [03] ISH Java Progressive Skills Catalog ===");
             Path skillsPath = null;
             for (String candidate : new String[] {

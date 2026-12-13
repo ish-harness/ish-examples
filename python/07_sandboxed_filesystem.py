@@ -18,7 +18,7 @@ async def main(sandbox_dir: Path):
 
     # 1. Instantiate the sandbox and retrieve its 8 tools
     sandbox = LocalSandbox(root_dir=sandbox_dir)
-    fs_tools = filesystem_tools(root_dir=sandbox_dir)
+    fs_tools = filesystem_tools(sandbox).tools
     tool_map = {t.name: t for t in fs_tools}
 
     print(f"\n1. Sandbox initialized at: {sandbox_dir}")

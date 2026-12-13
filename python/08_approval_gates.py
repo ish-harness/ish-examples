@@ -4,12 +4,12 @@ Demonstrates:
 - Guarding destructive actions using @tool(requires_approval=True)
 - Intercepting execution with ApprovalRequiredError
 - Inspecting the persisted state snapshot in SQLite WAL
-- Re-running with the approved action passed as approved_actions=[...]
+- Re-running with the approved action set as the request's approved_actions=[...]
 """
 import asyncio
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from ish import Agent, tool, ApprovalRequiredError, HostModelProvider, ModelResponse, PersistenceStore, ToolCall
+from ish import Agent, AgentRequest, tool, ApprovalRequiredError, HostModelProvider, ModelResponse, PersistenceStore, ToolCall
 
 # 1. Define sensitive tools that require manual approval
 @tool
@@ -32,13 +32,14 @@ async def demo_approval(persistence: PersistenceStore):
         ModelResponse(tool_calls=[RESTART_CALL]),
         ModelResponse(content="The simulated restart is complete."),
     ])
-    agent = Agent(
-        name="ops_controller",
-        model=HostModelProvider(lambda _request: next(replies)),
+    request = AgentRequest(
+        agent_name="ops_controller",
+        model_provider=HostModelProvider(lambda _request: next(replies)),
         instructions="You are an operations assistant. Always call tools immediately without asking for user confirmation in text.",
         tools=[list_services, restart_cluster],
-        persistence=persistence,
+        persistence_handle=persistence,
     )
+    agent = Agent(request=request)
 
     print("=" * 70)
     print("DEMO: Interactive Approval Gates & State Snapshots")
@@ -78,14 +79,14 @@ async def demo_approval(persistence: PersistenceStore):
         print("=" * 70)
         print("RE-RUNNING WITH THE APPROVED ACTION")
         print("=" * 70)
-        res = await agent.run_async(
-            prompt,
-            approved_actions=[{"name": RESTART_CALL.name, "arguments": RESTART_CALL.arguments}],
-        )
+        approved = Agent(request=AgentRequest({
+            **request,
+            "approved_actions": [{"name": RESTART_CALL.name, "arguments": RESTART_CALL.arguments}],
+        }))
+        res = await approved.run_async(prompt)
         print(f"\nFinal Assistant Response:\n{res.content}")
         print(f"Total duration: {res.duration_ms:.1f}ms")
 
-    agent.close()
 
 async def main():
     with TemporaryDirectory(prefix="ish-approval-demo-") as directory:

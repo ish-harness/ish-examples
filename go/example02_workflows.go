@@ -15,7 +15,7 @@ import (
 func run02Workflows() error {
 	fmt.Println("=== Example 02: Durable Workflows ===")
 
-	client, err := ish.Open("")
+	client, err := ish.NewClient("")
 	if err != nil {
 		return err
 	}
@@ -157,11 +157,13 @@ func runWorkflowControlFlow(client *ish.Client) error {
 		return err
 	}
 	defer store.Close()
+	stepKind := ish.GraphNodeKindStep
+	mapKind := ish.GraphNodeKindMapFanOut
 	graph := ish.NewWorkflowGraphBuilder().Entry("start").MaxSteps(24).
 		AddStep("start", "noop").AddStep("left", "left").AddStep("right", "right").
-		AddStep("join", "noop", ish.NodeWithJoin(true)).
-		AddMapFanOut("map", "map_item", ish.NodeWithItemsPath("items"), ish.NodeWithOutputKey("mapped"), ish.NodeWithMaxConcurrency(2)).
-		AddStep("draft", "increment", ish.NodeWithMaxVisits(4)).AddStep("verify", "noop").
+		AddNode(ish.GraphNode{Id: "join", Handler: "noop", Kind: &stepKind, Join: new(true)}).
+		AddNode(ish.GraphNode{Id: "map", Handler: "map_item", Kind: &mapKind, ItemsPath: new("items"), OutputKey: new("mapped"), MaxConcurrency: new(int64(2))}).
+		AddNode(ish.GraphNode{Id: "draft", Handler: "increment", Kind: &stepKind, MaxVisits: new(int64(4))}).AddStep("verify", "noop").
 		AddParallelEdge("start", "left", "right").AddEdge("left", "join").AddEdge("right", "join").
 		AddEdge("join", "map").AddEdge("map", "draft").AddEdge("draft", "verify").
 		SetConditionalEdge("verify", ish.ConditionalEdges{
@@ -200,12 +202,12 @@ func runWorkflowControlFlow(client *ish.Client) error {
 		WorkflowId:   "wf-control-flow-example",
 		InitialState: map[string]any{"items": []any{"a", "b", "c"}, "score": 0.0},
 	}
-	first, err := client.WorkflowGraphRunHandlers(ctx, req, nil, handle)
+	first, err := client.WorkflowGraphRunHandlers(ctx, req, nil, ish.StepFunc(handle))
 	if err != nil {
 		return err
 	}
 	after := calls.Load()
-	replay, err := client.WorkflowGraphRunHandlers(ctx, req, nil, handle)
+	replay, err := client.WorkflowGraphRunHandlers(ctx, req, nil, ish.StepFunc(handle))
 	if err != nil {
 		return err
 	}

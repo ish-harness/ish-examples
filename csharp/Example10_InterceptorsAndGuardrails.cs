@@ -9,14 +9,14 @@ public static class Example10_InterceptorsAndGuardrails
     {
         Console.WriteLine("=== [10] ISH C# Guardrails, Security & Metrics ===");
         using var ish = new IshClient(NativeHelper.ResolveLibraryPath());
-        using var checker = ish.GuardrailCreateHandle(new GuardrailCreateRequest { DeniedCommands = ["rm -rf", "drop database"], BlockedKeywords = ["API_SECRET_KEY"] });
-        var safe = checker.Check(new GuardrailCheckRequest { Payload = "SELECT * FROM Orders;" }).Violation;
+        using var checker = new GuardrailChecker(ish, new GuardrailCreateRequest { DeniedCommands = ["rm -rf", "drop database"], BlockedKeywords = ["API_SECRET_KEY"] });
+        var safe = checker.Check(new GuardrailCheckRequest { Payload = "SELECT * FROM Orders;" });
         Console.WriteLine($"Checking safe query: {(safe == null ? "SAFE" : "VIOLATION")}");
 
-        var danger = checker.Check(new GuardrailCheckRequest { Payload = "rm -rf /data" }).Violation;
+        var danger = checker.Check(new GuardrailCheckRequest { Payload = "rm -rf /data" });
         Console.WriteLine($"Checking dangerous command: {danger?.Message}");
 
-        using var metrics = ish.MetricsCreateHandle(new MetricsCreateRequest());
+        using var metrics = new MetricsInterceptor(ish);
         metrics.RecordCall(new MetricsRecordCallRequest { EntityType = "tool", DurationMs = 15.5 });
         metrics.RecordCall(new MetricsRecordCallRequest { EntityType = "agent", DurationMs = 102.3 });
         var snap = metrics.Snapshot();

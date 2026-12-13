@@ -5,9 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.ishharness.Condition;
 import io.github.ishharness.ConditionalBranch;
 import io.github.ishharness.ConditionalEdges;
-import io.github.ishharness.IStorageConnector;
+import io.github.ishharness.StorageConnector;
 import io.github.ishharness.IshClient;
-import io.github.ishharness.Ops;
 import io.github.ishharness.PersistenceOpenConnectorRequest;
 import io.github.ishharness.PersistenceOpenConnectorRequestMode;
 import io.github.ishharness.PersistenceOpenConnectorRequestOverflowPolicy;
@@ -17,6 +16,8 @@ import io.github.ishharness.StateReducer;
 import io.github.ishharness.StepHandler;
 import io.github.ishharness.WorkflowGraph;
 import io.github.ishharness.WorkflowGraphBuilder;
+import io.github.ishharness.GraphNode;
+import io.github.ishharness.GraphNodeKind;
 import io.github.ishharness.WorkflowGraphRunRequest;
 import io.github.ishharness.WorkflowGraphRunResponse;
 import io.github.ishharness.WorkflowRunStepRequest;
@@ -33,10 +34,10 @@ public final class Example02_Workflows {
 
     public static void main(String[] args) throws Exception {
         Path library = NativeHelper.resolveLibrary(args);
-        try (IshClient ish = new IshClient(library);
-             PersistenceStore store = new PersistenceStore(ish.ops())) {
+        try (IshClient ish = new IshClient(library.toString());
+             PersistenceStore store = new PersistenceStore(ish)) {
             System.out.println("=== [02] ISH Java Durable Workflows & Checkpoint Replay ===");
-            Ops ops = ish.ops();
+            IshClient ops = ish;
             String workflowId = "wf-data-pipeline-java";
             var step1 = ops.workflowRunStep(WorkflowRunStepRequest.builder()
                     .handle(store.handle()).workflowId(workflowId).stepName("extract_data").operation("crypto.sha256")
@@ -59,16 +60,16 @@ public final class Example02_Workflows {
         }
     }
 
-    private static void runControlFlow(Ops ops) throws Exception {
+    private static void runControlFlow(IshClient ops) throws Exception {
         System.out.println("\n=== Rust-routed fan-out, map, condition loop, and connector replay ===");
         try (PersistenceStore store = ops.openStorageConnector(PersistenceOpenConnectorRequest.builder()
                 .mode(PersistenceOpenConnectorRequestMode.MEMORY).capacity(128L)
                 .overflowPolicy(PersistenceOpenConnectorRequestOverflowPolicy.REJECT).build(), new MemoryConnector())) {
             WorkflowGraph graph = new WorkflowGraphBuilder().entry("start").maxSteps(24L)
                 .addStep("start", "noop").addStep("left", "left").addStep("right", "right")
-                .addStep("join", "noop", n -> n.toBuilder().join(true).build())
-                .addMapFanOut("map", "map_item", n -> n.toBuilder().itemsPath("items").outputKey("mapped").maxConcurrency(2L).build())
-                .addStep("draft", "increment", n -> n.toBuilder().maxVisits(4L).build())
+                .addNode(GraphNode.builder().id("join").handler("noop").kind(GraphNodeKind.STEP).join(true).build())
+                .addNode(GraphNode.builder().id("map").handler("map_item").kind(GraphNodeKind.MAP_FAN_OUT).itemsPath("items").outputKey("mapped").maxConcurrency(2L).build())
+                .addNode(GraphNode.builder().id("draft").handler("increment").kind(GraphNodeKind.STEP).maxVisits(4L).build())
                 .addStep("verify", "noop").addParallelEdge("start", "left", "right")
                 .addEdge("left", "join").addEdge("right", "join").addEdge("join", "map")
                 .addEdge("map", "draft").addEdge("draft", "verify")
@@ -102,7 +103,7 @@ public final class Example02_Workflows {
         }
     }
 
-    private static final class MemoryConnector implements IStorageConnector {
+    private static final class MemoryConnector implements StorageConnector {
         private final Map<String, JsonNode> rows = new ConcurrentHashMap<>();
         private static String key(String collection, String key) { return collection + "/" + key; }
         public JsonNode get(String collection, String key) { JsonNode row = rows.get(key(collection, key)); return row == null ? null : row.deepCopy(); }

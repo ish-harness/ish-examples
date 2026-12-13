@@ -4,10 +4,12 @@ Demonstrates:
 - In-process real-time token and tool event streaming via async generator
 - Native HTTP & SSE API server (AgentHttpServer over the Rust HTTP server)
 - Making client requests to GET /health, POST /run, and GET /stream (SSE)
+- A live model by name when OPENAI_API_KEY is set, otherwise a scripted host model, so it runs offline
 """
 import asyncio
+import os
 import httpx
-from ish import Agent, AgentHttpServer, HttpAgentAdapter, IshClient, tool
+from ish import Agent, AgentHttpServer, AgentRequest, HostModelProvider, HttpAgentAdapter, IshClient, ModelResponse, ToolCall, tool
 
 # 1. Custom tool
 @tool
@@ -15,12 +17,24 @@ async def get_system_load() -> str:
     """Check current system CPU and memory load."""
     return "CPU: 18.4%, Memory: 6.2GB / 32GB, Active Goroutines/Tasks: 42"
 
-agent = Agent(
-    name="stream_demo_agent",
-    model="gpt-4o-mini",
+LIVE = bool(os.environ.get("OPENAI_API_KEY"))
+
+def scripted_model() -> HostModelProvider:
+    replies = iter([
+        ModelResponse(tool_calls=[ToolCall(name="get_system_load", arguments={})]),
+        ModelResponse(content="CPU load is 18.4% and memory use is 6.2GB of 32GB."),
+        ModelResponse(content="15 * 8 is 120."),
+        ModelResponse(content="Bonjour !"),
+    ])
+    return HostModelProvider(lambda _request: next(replies))
+
+agent = Agent(request=AgentRequest(
+    agent_name="stream_demo_agent",
+    model="gpt-4o-mini" if LIVE else None,
+    model_provider=None if LIVE else scripted_model(),
     instructions="You are a real-time system monitoring assistant.",
     tools=[get_system_load],
-)
+))
 
 async def demo_in_process_streaming():
     print("=" * 70)
@@ -88,7 +102,7 @@ async def demo_native_http_server():
                         print(f"   {line[:80]}...")
 
     finally:
-        await server.stop()
+        await server.stop_async()
 
 async def main():
     await demo_in_process_streaming()

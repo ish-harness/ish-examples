@@ -10,7 +10,7 @@ import (
 func run07SandboxedFilesystem() error {
 	fmt.Println("=== Example 07: Sandboxed Virtual Filesystem ===")
 
-	client, err := ish.Open("")
+	client, err := ish.NewClient("")
 	if err != nil {
 		return err
 	}

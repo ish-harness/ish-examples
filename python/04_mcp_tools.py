@@ -11,7 +11,7 @@ from http.server import HTTPServer
 from pathlib import Path
 import sys
 
-from ish import Agent, HostModelProvider, ModelResponse, ToolCall, McpToolSet
+from ish import Agent, AgentRequest, HostModelProvider, ModelResponse, ToolCall, McpToolSet
 
 sys.path.insert(0, str(Path(__file__).parent))
 from mcp_server import MCPHTTPHandler
@@ -25,7 +25,6 @@ def start_mcp_server(host: str = "127.0.0.1", port: int = 8085) -> HTTPServer:
 
 async def main() -> None:
     server = start_mcp_server()
-    agent = None
     tool_set = None
     try:
         url = f"http://127.0.0.1:{server.server_port}/mcp"
@@ -52,17 +51,15 @@ async def main() -> None:
                 ModelResponse(content="The MCP tool returned the GOOG quote."),
             ]
         )
-        agent = Agent(
-            name="stock_helper",
-            model=HostModelProvider(lambda _request: next(model_responses)),
+        agent = Agent(request=AgentRequest(
+            agent_name="stock_helper",
+            model_provider=HostModelProvider(lambda _request: next(model_responses)),
             instructions="Use the supplied market tools to answer the user.",
             tools=tools,
-        )
+        ))
         result = await agent.run_async("Look up GOOG.")
         print(f"Agent response: {result.content}")
     finally:
-        if agent is not None:
-            agent.close()
         if tool_set is not None:
             tool_set.close()
         server.shutdown()

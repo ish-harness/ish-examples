@@ -29,10 +29,7 @@ async function main() {
   const agent = new Agent({
     name: "weather_assistant",
     instructions: "You are a helpful weather assistant. Use tools when needed.",
-    model: {
-      provider: "openai_chat",
-      name: "gpt-4o-mini",
-    },
+    model: "gpt-4o-mini",
     tools: [getWeather],
     max_turns: 3,
   });
