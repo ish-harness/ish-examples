@@ -10,10 +10,6 @@ fn main() {
         .unwrap_or_else(|| "all".to_string())
         .to_lowercase();
 
-    println!("==================================================================");
-    println!("ISH Rust Core Examples Runner (Topic: {topic})");
-    println!("==================================================================");
-
     let result: Result<(), Box<dyn Error>> = match topic.as_str() {
         "01" | "01_quickstart" | "quickstart" => examples::run_01_quickstart(),
         "02" | "02_workflows" | "workflows" => examples::run_02_workflows(),

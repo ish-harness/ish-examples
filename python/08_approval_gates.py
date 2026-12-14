@@ -7,9 +7,12 @@ Demonstrates:
 - Re-running with the approved action set as the request's approved_actions=[...]
 """
 import asyncio
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from ish import Agent, AgentRequest, tool, ApprovalRequiredError, HostModelProvider, ModelResponse, PersistenceStore, ToolCall
+
+executions = []
 
 # 1. Define sensitive tools that require manual approval
 @tool
@@ -20,6 +23,7 @@ async def list_services() -> str:
 @tool(requires_approval=True)
 async def restart_cluster(cluster_name: str, force: bool = False) -> str:
     """Restart a database cluster."""
+    executions.append(cluster_name)
     return f"Simulated restart of '{cluster_name}' with force={force}."
 
 RESTART_CALL = ToolCall(name="restart_cluster", arguments={"cluster_name": "production-db"})
@@ -41,12 +45,10 @@ async def demo_approval(persistence: PersistenceStore):
     )
     agent = Agent(request=request)
 
-    print("=" * 70)
-    print("DEMO: Interactive Approval Gates & State Snapshots")
-    print("=" * 70)
+    print("=== Example 08: Interactive Approval Gates & State Snapshots ===")
 
     prompt = "Execute restart_cluster for cluster_name='production-db'."
-    print(f"\nUser: {prompt}\n")
+    print(f"User: {prompt}")
 
     saved_snapshot_id = None
 
@@ -56,36 +58,32 @@ async def demo_approval(persistence: PersistenceStore):
         print(f"Agent answered without approval: {res.content}")
     except ApprovalRequiredError as gate:
         saved_snapshot_id = gate.snapshot_id
-        print(f"🛑 [APPROVAL GATE TRIGGERED]")
-        print(f"   Reason:      {gate.reason}")
-        print(f"   Snapshot ID: {gate.snapshot_id}")
-        print(f"   Action:      {gate.action['name']}")
-        print(f"   Arguments:   {gate.action['arguments']}\n")
+        print("1. Approval gate triggered")
+        print(f"   Reason: {gate.reason}")
+        print(f"   Snapshot saved: {str(gate.snapshot_id.startswith('snap_')).lower()}")
+        print(f"   Action: {gate.action['name']}")
+        print(f"   Arguments: {json.dumps(gate.action['arguments'], sort_keys=True, separators=(',', ':'))}")
+        print(f"   Tool executions so far: {len(executions)}")
 
     # 2. Inspect persisted snapshot in SQLite WAL
     if saved_snapshot_id:
-        print("=" * 70)
-        print(f"INSPECTING SNAPSHOT: {saved_snapshot_id} in SQLite WAL")
-        print("=" * 70)
+        print("2. Inspecting the persisted snapshot")
         snap = persistence.get_snapshot(saved_snapshot_id)
         if snap:
             payload = snap["payload"]
-            print(f"   Trace ID:   {payload['trace_id']}")
-            print(f"   Status:     {payload['status']}")
-            print(f"   Revision:   {snap['revision']}")
-            print()
+            print(f"   Trace recorded: {str(bool(payload['trace_id'])).lower()}")
+            print(f"   Status: {payload['status']}")
+            print(f"   Revision: {snap['revision']}")
 
         # 3. Re-run with the exact action a human approved
-        print("=" * 70)
-        print("RE-RUNNING WITH THE APPROVED ACTION")
-        print("=" * 70)
+        print("3. Re-running with the approved action")
         approved = Agent(request=AgentRequest({
             **request,
             "approved_actions": [{"name": RESTART_CALL.name, "arguments": RESTART_CALL.arguments}],
         }))
         res = await approved.run_async(prompt)
-        print(f"\nFinal Assistant Response:\n{res.content}")
-        print(f"Total duration: {res.duration_ms:.1f}ms")
+        print(f"   Final Assistant Response: {res.content}")
+        print(f"   Tool executions: {len(executions)}")
 
 
 async def main():

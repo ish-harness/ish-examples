@@ -1,105 +1,131 @@
 package io.github.ishharness.examples;
 
+import static io.github.ishharness.examples.Helpers.*;
+
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.github.ishharness.Callbacks;
 import io.github.ishharness.Condition;
 import io.github.ishharness.ConditionalBranch;
-import io.github.ishharness.ConditionalEdges;
-import io.github.ishharness.StorageConnector;
+import io.github.ishharness.DurableWorkflow;
 import io.github.ishharness.IshClient;
+import io.github.ishharness.PersistenceCreateRequest;
 import io.github.ishharness.PersistenceOpenConnectorRequest;
 import io.github.ishharness.PersistenceOpenConnectorRequestMode;
 import io.github.ishharness.PersistenceOpenConnectorRequestOverflowPolicy;
 import io.github.ishharness.PersistenceStore;
-import io.github.ishharness.PersistenceWorkflowStepsRequest;
 import io.github.ishharness.StateReducer;
-import io.github.ishharness.StepHandler;
-import io.github.ishharness.WorkflowGraph;
-import io.github.ishharness.WorkflowGraphBuilder;
-import io.github.ishharness.GraphNode;
-import io.github.ishharness.GraphNodeKind;
-import io.github.ishharness.WorkflowGraphRunRequest;
+import io.github.ishharness.StorageConnector;
 import io.github.ishharness.WorkflowGraphRunResponse;
-import io.github.ishharness.WorkflowRunStepRequest;
+import io.github.ishharness.WorkflowStepOptions;
 import java.math.BigInteger;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
+import java.util.stream.StreamSupport;
 
 public final class Example02_Workflows {
-    private static final ObjectMapper MAPPER = new ObjectMapper();
-
     public static void main(String[] args) throws Exception {
-        Path library = NativeHelper.resolveLibrary(args);
-        try (IshClient ish = new IshClient(library.toString());
-             PersistenceStore store = new PersistenceStore(ish)) {
-            System.out.println("=== [02] ISH Java Durable Workflows & Checkpoint Replay ===");
-            IshClient ops = ish;
-            String workflowId = "wf-data-pipeline-java";
-            var step1 = ops.workflowRunStep(WorkflowRunStepRequest.builder()
-                    .handle(store.handle()).workflowId(workflowId).stepName("extract_data").operation("crypto.sha256")
-                    .input(Map.of("text", "input data record batch 1")).position(0L)
-                    .requiresApproval(false).retries(0L).backoffSeconds(0.5).backoffFactor(2.0).build());
-            String hash1 = MAPPER.valueToTree(step1.output()).get("sha256").asText();
-            System.out.println("Step 1 (extract_data) Hash: " + hash1);
-
-            var step2 = ops.workflowRunStep(WorkflowRunStepRequest.builder()
-                    .handle(store.handle()).workflowId(workflowId).stepName("transform_data").operation("crypto.sha256")
-                    .input(Map.of("text", "transformed record batch 1")).position(1L)
-                    .requiresApproval(false).retries(0L).backoffSeconds(0.5).backoffFactor(2.0).build());
-            String hash2 = MAPPER.valueToTree(step2.output()).get("sha256").asText();
-            System.out.println("Step 2 (transform_data) Hash: " + hash2);
-
-            var steps = store.getWorkflowSteps(PersistenceWorkflowStepsRequest.builder().workflowId(workflowId).build()).steps();
-            System.out.println("Workflow steps persisted in WAL: " + steps.size() + " completed steps.");
-
-            runControlFlow(ops);
+        System.out.println("=== Example 02: Durable Workflows ===");
+        try (IshClient ish = new IshClient(NativeHelper.resolveLibrary(args).toString())) {
+            Path directory = Files.createTempDirectory("ish-workflow-demo-");
+            try {
+                try (PersistenceStore persistence = new PersistenceStore(ish,
+                        PersistenceCreateRequest.builder().path(directory.resolve("workflow.db").toString()).build())) {
+                    runOnboarding(ish, persistence);
+                }
+                runControlFlow(ish);
+            } finally {
+                try (var files = Files.walk(directory)) {
+                    files.sorted(java.util.Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
+                }
+            }
         }
     }
 
-    private static void runControlFlow(IshClient ops) throws Exception {
-        System.out.println("\n=== Rust-routed fan-out, map, condition loop, and connector replay ===");
-        try (PersistenceStore store = ops.openStorageConnector(PersistenceOpenConnectorRequest.builder()
+    private static void runOnboarding(IshClient ish, PersistenceStore persistence) {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        counts.put("fetch_user", 0);
+        counts.put("enrich_profile", 0);
+        counts.put("generate_report", 0);
+        // Step callbacks receive the workflow state and return the next state.
+        java.util.function.BiFunction<String, java.util.function.Consumer<ObjectNode>, Callbacks.JsonHandler> step = (name, update) -> state -> {
+            counts.merge(name, 1, Integer::sum);
+            ObjectNode next = ((ObjectNode) state).deepCopy();
+            update.accept(next);
+            return next;
+        };
+        try (DurableWorkflow workflow = new DurableWorkflow(ish, "wf_onboarding_ada_001", persistence)) {
+            // Rust runs the steps in order, feeding each output into the next step.
+            workflow.entry("fetch_user")
+                .addStep("fetch_user", step.apply("fetch_user", next -> { next.put("name", "Ada Lovelace"); next.put("role", "Mathematician"); }), null)
+                .addStep("enrich_profile", step.apply("enrich_profile", next -> {
+                    next.putArray("projects").add("Analytical Engine").add("First Algorithm");
+                    next.put("verified", true);
+                }), null)
+                .addStep("generate_report", step.apply("generate_report", next -> {
+                    String projects = StreamSupport.stream(next.get("projects").spliterator(), false).map(JsonNode::asText).collect(Collectors.joining(", "));
+                    next.put("report", "Report for " + next.get("name").asText() + " (" + next.get("role").asText() + "): verified="
+                        + next.get("verified").asBoolean() + ", projects=" + projects);
+                }), null)
+                .addEdge("fetch_user", "enrich_profile")
+                .addEdge("enrich_profile", "generate_report")
+                .addEdge("generate_report", "END");
+
+            System.out.println("PART 1: Durable onboarding pipeline with step memoization");
+            WorkflowGraphRunResponse run1 = workflow.run(Map.of("user_id", "usr_ada"));
+            System.out.println("Run 1 report: " + MAPPER.valueToTree(run1.state()).get("report").asText());
+            System.out.println("Step invocations after run 1: " + summary(counts));
+            WorkflowGraphRunResponse run2 = workflow.run(Map.of("user_id", "usr_ada"));
+            System.out.println("Run 2 report: " + MAPPER.valueToTree(run2.state()).get("report").asText());
+            System.out.println("Step invocations after replay: " + summary(counts));
+        }
+    }
+
+    private static String summary(Map<String, Integer> counts) {
+        return counts.entrySet().stream().map(e -> e.getKey() + "=" + e.getValue()).collect(Collectors.joining(" "));
+    }
+
+    private static void runControlFlow(IshClient client) throws Exception {
+        System.out.println("PART 2: Rust-routed fan-out, map, condition loop and connector replay");
+        try (PersistenceStore store = client.openStorageConnector(PersistenceOpenConnectorRequest.builder()
                 .mode(PersistenceOpenConnectorRequestMode.MEMORY).capacity(128L)
-                .overflowPolicy(PersistenceOpenConnectorRequestOverflowPolicy.REJECT).build(), new MemoryConnector())) {
-            WorkflowGraph graph = new WorkflowGraphBuilder().entry("start").maxSteps(24L)
-                .addStep("start", "noop").addStep("left", "left").addStep("right", "right")
-                .addNode(GraphNode.builder().id("join").handler("noop").kind(GraphNodeKind.STEP).join(true).build())
-                .addNode(GraphNode.builder().id("map").handler("map_item").kind(GraphNodeKind.MAP_FAN_OUT).itemsPath("items").outputKey("mapped").maxConcurrency(2L).build())
-                .addNode(GraphNode.builder().id("draft").handler("increment").kind(GraphNodeKind.STEP).maxVisits(4L).build())
-                .addStep("verify", "noop").addParallelEdge("start", "left", "right")
-                .addEdge("left", "join").addEdge("right", "join").addEdge("join", "map")
-                .addEdge("map", "draft").addEdge("draft", "verify")
-                .setConditionalEdge("verify", ConditionalEdges.builder()
-                    .branches(List.of(ConditionalBranch.builder().when(Condition.lt("score", 1)).to("draft").build()))
-                    .default_("END").build())
-                .setReducer("ordered", StateReducer.APPEND).setReducer("sum", StateReducer.SUM)
-                .build();
-            List<String> calls = new CopyOnWriteArrayList<>();
-            StepHandler handler = (name, state) -> {
-                calls.add(name);
-                return switch (name) {
-                    case "left" -> Map.of("ordered", List.of("left"), "sum", 1);
-                    case "right" -> Map.of("ordered", List.of("right"), "sum", 2);
-                    case "map_item" -> state.path("item").deepCopy();
-                    case "increment" -> Map.of("score", state.path("score").asDouble() + 0.5);
-                    default -> Map.of();
-                };
+                .overflowPolicy(PersistenceOpenConnectorRequestOverflowPolicy.REJECT).build(), new MemoryConnector());
+             DurableWorkflow workflow = new DurableWorkflow(client, "wf-control-flow-example", store)) {
+            AtomicInteger calls = new AtomicInteger();
+            java.util.function.Function<Callbacks.JsonHandler, Callbacks.JsonHandler> step = fn -> state -> {
+                calls.incrementAndGet();
+                return fn.handle(state);
             };
-            var request = WorkflowGraphRunRequest.builder().handle(store.handle()).graph(graph)
-                .workflowId("wf-control-flow-example")
-                .initialState(Map.of("items", List.of("a", "b", "c"), "score", 0)).build();
-            WorkflowGraphRunResponse first = ops.workflowGraphRunHandlers(request, Map.of(), handler);
-            int callsAfterFirst = calls.size();
-            WorkflowGraphRunResponse replay = ops.workflowGraphRunHandlers(request, Map.of(), handler);
-            JsonNode firstState = MAPPER.valueToTree(first.state());
-            if (!firstState.equals(MAPPER.valueToTree(replay.state())) || calls.size() != callsAfterFirst)
+            Callbacks.JsonHandler noop = step.apply(state -> Map.of());
+            workflow.entry("start").maxSteps(24)
+                .addStep("start", noop, null)
+                .addStep("left", step.apply(state -> Map.of("ordered", List.of("left"), "sum", 1)), null)
+                .addStep("right", step.apply(state -> Map.of("ordered", List.of("right"), "sum", 2)), null)
+                .addJoinStep("join", noop, null)
+                .addMapStep("map", step.apply(state -> { Thread.sleep(2); return state.get("item"); }), "items", "mapped", 2L, null)
+                .addStep("draft", step.apply(state -> Map.of("score", state.get("score").asDouble() + 0.5)),
+                    WorkflowStepOptions.builder().maxVisits(4L).build())
+                .addStep("verify", noop, null)
+                .addParallel("start", "left", "right")
+                .addEdge("left", "join").addEdge("right", "join")
+                .addEdge("join", "map").addEdge("map", "draft").addEdge("draft", "verify")
+                .addConditional("verify", List.of(ConditionalBranch.builder().when(Condition.lt("score", 1)).to("draft").build()), "END")
+                .setReducer("ordered", StateReducer.APPEND).setReducer("sum", StateReducer.SUM);
+            Map<String, Object> initial = Map.of("items", List.of("a", "b", "c"), "score", 0);
+            WorkflowGraphRunResponse first = workflow.run(initial);
+            int afterFirst = calls.get();
+            WorkflowGraphRunResponse replay = workflow.run(initial);
+            if (!canonical(first.state()).equals(canonical(replay.state())) || calls.get() != afterFirst)
                 throw new IllegalStateException("workflow replay changed state or called steps again");
-            System.out.println("Connector-backed run: " + firstState);
-            System.out.println("Replay callback additions: " + (calls.size() - callsAfterFirst));
+            System.out.println("Connector-backed run: " + canonical(first.state()));
+            System.out.println("Replay callback additions: " + (calls.get() - afterFirst));
         }
     }
 

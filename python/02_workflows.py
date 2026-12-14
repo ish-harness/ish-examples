@@ -6,6 +6,7 @@ Demonstrates:
 - Replay execution without re-running completed steps
 """
 import asyncio
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
@@ -17,18 +18,15 @@ call_count = {"fetch_user": 0, "enrich_profile": 0, "generate_report": 0}
 # Step callbacks receive the workflow state dict and return the next state.
 async def fetch_user(state: dict) -> dict:
     call_count["fetch_user"] += 1
-    print(f"  [Step 1] Executing fetch_user({state['user_id']}) -> invocation #{call_count['fetch_user']}")
     return {**state, "name": "Ada Lovelace", "role": "Mathematician"}
 
 async def enrich_profile(state: dict) -> dict:
     call_count["enrich_profile"] += 1
-    print(f"  [Step 2] Executing enrich_profile({state['user_id']}) -> invocation #{call_count['enrich_profile']}")
     return {**state, "projects": ["Analytical Engine", "First Algorithm"], "verified": True}
 
 async def generate_report(state: dict) -> dict:
     call_count["generate_report"] += 1
-    print(f"  [Step 3] Executing generate_report({state['user_id']}) -> invocation #{call_count['generate_report']}")
-    report = f"Report for {state['name']} ({state['role']}): Verified {state['verified']} on projects {state['projects']}."
+    report = f"Report for {state['name']} ({state['role']}): verified={str(state['verified']).lower()}, projects={', '.join(state['projects'])}"
     return {**state, "report": report}
 
 class MemoryConnector:
@@ -69,7 +67,7 @@ class MemoryConnector:
 
 
 async def run_control_flow_example():
-    print("\n=== Rust-routed fan-out, map, condition loop, and connector replay ===")
+    print("PART 2: Rust-routed fan-out, map, condition loop and connector replay")
     store = IshClient().open_storage_connector(MemoryConnector(), mode="Memory")
     calls = []
 
@@ -111,7 +109,7 @@ async def run_control_flow_example():
     assert first["state"]["ordered"] == ["left", "right"]
     assert first["state"]["score"] == 1
     assert replay["state"] == first["state"] and len(calls) == calls_after_first
-    print("Connector-backed run:", first["state"])
+    print("Connector-backed run:", canonical(first["state"]))
     print("Replay callback additions:", len(calls) - calls_after_first)
     workflow.close()
     store.close()
@@ -130,21 +128,31 @@ async def run_onboarding(persistence: PersistenceStore):
         .add_edge("generate_report", "END")
     )
 
-    print("=" * 70)
-    print("RUN 1: Initial execution (all steps execute and persist snapshots)")
-    print("=" * 70)
+    print("PART 1: Durable onboarding pipeline with step memoization")
     result_run1 = (await onboarding_pipeline.run_async({"user_id": "usr_ada"}))["state"]
-    print(f"\nResult Run 1:\n{result_run1['report']}\n")
-    print(f"Step Invocations: {call_count}\n")
-
-    print("=" * 70)
-    print("RUN 2: Replay execution (all steps are memoized and loaded from WAL)")
-    print("=" * 70)
+    print(f"Run 1 report: {result_run1['report']}")
+    print(f"Step invocations after run 1: {counts()}")
     result_run2 = (await onboarding_pipeline.run_async({"user_id": "usr_ada"}))["state"]
-    print(f"\nResult Run 2 (Replayed):\n{result_run2['report']}\n")
-    print(f"Step Invocations after replay (Notice NO new step runs!): {call_count}")
+    print(f"Run 2 report: {result_run2['report']}")
+    print(f"Step invocations after replay: {counts()}")
+
+def counts() -> str:
+    return " ".join(f"{name}={count}" for name, count in call_count.items())
+
+def canonical(value) -> str:
+    """Compact JSON with sorted keys and whole numbers without a fraction: the same text every language prints."""
+    def normalize(item):
+        if isinstance(item, dict):
+            return {key: normalize(item[key]) for key in sorted(item)}
+        if isinstance(item, list):
+            return [normalize(entry) for entry in item]
+        if isinstance(item, float) and item.is_integer():
+            return int(item)
+        return item
+    return json.dumps(normalize(value), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 async def main():
+    print("=== Example 02: Durable Workflows ===")
     with TemporaryDirectory(prefix="ish-workflow-demo-") as directory:
         persistence = PersistenceStore(path=str(Path(directory) / "workflow.db"))
         try:

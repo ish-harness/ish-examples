@@ -1,4 +1,5 @@
 pub mod example01_quickstart;
+pub mod helpers;
 pub mod example02_workflows;
 pub mod example03_skills;
 pub mod example04_mcp_tools;

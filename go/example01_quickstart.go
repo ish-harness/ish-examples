@@ -1,13 +1,43 @@
 package main
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/ish-harness/ish-harness/sdks/go/ish"
 )
 
 func run01Quickstart() error {
-	fmt.Println("=== Example 01: Quickstart & Context ===")
+	// 1. Define tools
+	getWeather := tool("get_weather", "Get current weather conditions for a city.",
+		map[string]any{"type": "object", "properties": map[string]any{"city": map[string]any{"type": "string"}}, "required": []string{"city"}},
+		func(args map[string]any) (any, error) {
+			return fmt.Sprintf("Weather in %v: 72°F, Clear skies", args["city"]), nil
+		})
+	calculateTripCost := tool("calculate_trip_cost", "Calculate total estimated trip cost.",
+		map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"days":        map[string]any{"type": "integer"},
+				"hotel_rate":  map[string]any{"type": "number"},
+				"flight_cost": map[string]any{"type": "number"},
+			},
+			"required": []string{"days", "hotel_rate", "flight_cost"},
+		},
+		func(args map[string]any) (any, error) {
+			days, _ := args["days"].(float64)
+			total := days*args["hotel_rate"].(float64) + args["flight_cost"].(float64)
+			return fmt.Sprintf("Estimated trip cost for %d days: $%.2f", int(days), total), nil
+		})
+
+	// 2. A scripted host model answers offline: first it calls both tools, then it answers
+	model := scripted(
+		callsReply(
+			call("call_1", "get_weather", map[string]any{"city": "Tokyo"}),
+			call("call_2", "calculate_trip_cost", map[string]any{"days": 5, "hotel_rate": 150.0, "flight_cost": 900.0}),
+		),
+		reply("Tokyo is 72°F with clear skies. The 5-day trip is about $1650.00."),
+	)
 
 	client, err := ish.NewClient("")
 	if err != nil {
@@ -15,33 +45,23 @@ func run01Quickstart() error {
 	}
 	defer client.Close()
 
-	store, err := ish.NewContextStore(client, ish.ContextCreateRequest{}, nil)
+	// 3. Create the Agent
+	agent := ish.NewAgent(client, ish.AgentRequest{
+		AgentName:     ptr("travel_concierge"),
+		ModelProvider: model,
+		Instructions:  ptr("You are a helpful travel planning assistant."),
+		Tools:         []ish.Tool{getWeather, calculateTripCost},
+	})
+
+	prompt := "I want to visit Tokyo for 5 days. Check the weather and calculate cost if hotel is $150/night and flight is $900."
+	fmt.Println("=== Example 01: Quickstart ===")
+	fmt.Println("Tools: get_weather, calculate_trip_cost")
+	fmt.Printf("User: %s\n", prompt)
+	result, err := agent.Run(context.Background(), prompt)
 	if err != nil {
 		return err
 	}
-	defer store.Close()
-
-	if _, err := store.Set(ish.ContextSetRequest{Key: "mission_objective", Value: "Evaluate Go harness parity"}); err != nil {
-		return err
-	}
-	if _, err := store.Set(ish.ContextSetRequest{Key: "status_flag", Value: "active"}); err != nil {
-		return err
-	}
-
-	formatted, err := store.ListFormatted()
-	if err != nil {
-		return err
-	}
-	fmt.Printf("Context Entries:\n%s\n", formatted)
-
-	tools, err := store.AgentTools(ish.ContextAgentToolsRequest{AgentName: new("analyst")})
-	if err != nil {
-		return err
-	}
-	fmt.Printf("Registered Context Agent Tools (%d):", len(tools))
-	for _, t := range tools {
-		fmt.Printf(" %v", t["name"])
-	}
-	fmt.Println()
+	fmt.Printf("Assistant: %s\n", result.Content)
+	fmt.Printf("Tool calls: %d\n", result.ToolCallsCount)
 	return nil
 }
