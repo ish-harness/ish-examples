@@ -1,49 +1,62 @@
 /**
- * Example 01: Basic Quickstart in TypeScript
+ * Example 01: Quickstart.
  *
- * Demonstrates creating an agent with an in-memory tool and running it.
+ * An agent with two host tools and a scripted host model, so it runs offline.
  */
+import { Agent, HostModelProvider, IshClient, tool } from "ish-harness";
 
-import { Agent } from "ish-harness";
-
-// Define a typed tool
-const getWeather = {
+// 1. Define tools
+const getWeather = tool(async ({ city }) => `Weather in ${city}: 72°F, Clear skies`, {
   name: "get_weather",
-  description: "Get the current weather observation for a city.",
-  parameters: {
-    type: "object",
-    properties: {
-      city: { type: "string", description: "The name of the city" },
+  description: "Get current weather conditions for a city.",
+  parameters: { type: "object", properties: { city: { type: "string" } }, required: ["city"] },
+});
+
+const calculateTripCost = tool(
+  async ({ days, hotel_rate, flight_cost }) =>
+    `Estimated trip cost for ${days} days: $${(days * hotel_rate + flight_cost).toFixed(2)}`,
+  {
+    name: "calculate_trip_cost",
+    description: "Calculate total estimated trip cost.",
+    parameters: {
+      type: "object",
+      properties: { days: { type: "integer" }, hotel_rate: { type: "number" }, flight_cost: { type: "number" } },
+      required: ["days", "hotel_rate", "flight_cost"],
     },
-    required: ["city"],
   },
-  execute: async ({ city }) => {
-    return `The weather in ${city} is 72°F and sunny.`;
+);
+
+// 2. A scripted host model answers offline: first it calls both tools, then it answers
+const replies = [
+  {
+    tool_calls: [
+      { id: "call_1", name: "get_weather", arguments: { city: "Tokyo" } },
+      { id: "call_2", name: "calculate_trip_cost", arguments: { days: 5, hotel_rate: 150.0, flight_cost: 900.0 } },
+    ],
   },
-};
+  { content: "Tokyo is 72°F with clear skies. The 5-day trip is about $1650.00." },
+];
+const model = new HostModelProvider(() => replies.shift());
 
 async function main() {
-  console.log("=== ISH TypeScript Quickstart ===");
-
-  // Initialize Agent backed by the native Rust execution loop
-  const agent = new Agent({
-    name: "weather_assistant",
-    instructions: "You are a helpful weather assistant. Use tools when needed.",
-    model: "gpt-4o-mini",
-    tools: [getWeather],
-    max_turns: 3,
-  });
-
-  console.log("Agent configured with native Rust execution loop.");
-  console.log("Registered tool:", getWeather.name);
-
-  if (process.env.OPENAI_API_KEY) {
-    console.log("Running agent: 'What is the weather in Oslo?'");
-    const result = await agent.runAsync("What is the weather in Oslo?");
-    console.log("\nAgent Response:\n" + result.content);
-  } else {
-    console.log("[Note] Set OPENAI_API_KEY to execute live model turns.");
-    console.log("Native agent definition and tool schema validated successfully!");
+  const ish = new IshClient();
+  try {
+    // 3. Create the Agent
+    const agent = new Agent(ish, {
+      agent_name: "travel_concierge",
+      model_provider: model,
+      instructions: "You are a helpful travel planning assistant.",
+      tools: [getWeather, calculateTripCost],
+    });
+    const prompt = "I want to visit Tokyo for 5 days. Check the weather and calculate cost if hotel is $150/night and flight is $900.";
+    console.log("=== Example 01: Quickstart ===");
+    console.log("Tools: get_weather, calculate_trip_cost");
+    console.log(`User: ${prompt}`);
+    const result = await agent.runAsync(prompt);
+    console.log(`Assistant: ${result.content}`);
+    console.log(`Tool calls: ${result.tool_calls_count}`);
+  } finally {
+    ish.close();
   }
 }
 

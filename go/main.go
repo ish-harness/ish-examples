@@ -65,10 +65,6 @@ func main() {
 		topic = strings.ToLower(os.Args[1])
 	}
 
-	fmt.Println("==================================================================")
-	fmt.Printf("ISH Go SDK Examples Runner (Topic: %s)\n", topic)
-	fmt.Println("==================================================================")
-
 	var err error
 	switch topic {
 	case "01", "01_quickstart", "quickstart":

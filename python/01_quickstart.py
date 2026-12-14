@@ -1,5 +1,4 @@
 import asyncio
-import os
 from ish import Agent, AgentRequest, HostModelProvider, ModelResponse, ToolCall, tool
 
 # 1. Define tools with standard async Python
@@ -14,7 +13,7 @@ async def calculate_trip_cost(days: int, hotel_rate: float, flight_cost: float) 
     total = (days * hotel_rate) + flight_cost
     return f"Estimated trip cost for {days} days: ${total:.2f}"
 
-# 2. Pick the model: a live one by name when OPENAI_API_KEY is set, otherwise a scripted host model
+# 2. A scripted host model answers offline: first it calls both tools, then it answers
 def scripted_model() -> HostModelProvider:
     replies = iter([
         ModelResponse(tool_calls=[
@@ -25,23 +24,22 @@ def scripted_model() -> HostModelProvider:
     ])
     return HostModelProvider(lambda _request: next(replies))
 
-live = bool(os.environ.get("OPENAI_API_KEY"))
-
 # 3. Create the Agent
 agent = Agent(request=AgentRequest(
     agent_name="travel_concierge",
-    model=os.environ.get("OPENAI_MODEL", "gpt-4o-mini") if live else None,
-    model_provider=None if live else scripted_model(),
+    model_provider=scripted_model(),
     instructions="You are a helpful travel planning assistant.",
     tools=[get_weather, calculate_trip_cost],
 ))
 
 async def main():
     prompt = "I want to visit Tokyo for 5 days. Check the weather and calculate cost if hotel is $150/night and flight is $900."
-    print(f"\nUser: {prompt}\n")
+    print("=== Example 01: Quickstart ===")
+    print("Tools: get_weather, calculate_trip_cost")
+    print(f"User: {prompt}")
     result = await agent.run_async(prompt)
-    print(f"\nAssistant:\n{result.content}")
-    print(f"\nCompleted in {result.duration_ms:.1f}ms with {result.tool_calls_count} tool calls.")
+    print(f"Assistant: {result.content}")
+    print(f"Tool calls: {result.tool_calls_count}")
 
 if __name__ == "__main__":
     asyncio.run(main())

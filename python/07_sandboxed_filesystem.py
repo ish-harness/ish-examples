@@ -3,86 +3,105 @@
 Demonstrates:
 - Bounded LocalSandbox preventing path traversal attacks
 - 8 built-in filesystem tools: read_file, write_file, edit_file, delete, ls, glob, grep, execute
+- An Agent that drives those tools through a scripted host model
 - CodeEvaluator for in-process mathematical and data-transformation evaluation (the eval_code tool)
 - Declarative permission rules (PermissionsManager; allow/deny policies with glob matching)
 """
 import asyncio
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from ish import LocalSandbox, PermissionsManager, CodeEvaluator, filesystem_tools
+from ish import (
+    Agent,
+    AgentRequest,
+    CodeEvaluator,
+    HostModelProvider,
+    LocalSandbox,
+    ModelResponse,
+    PermissionsManager,
+    ToolCall,
+    filesystem_tools,
+)
+
+
+def scripted(*responses: ModelResponse) -> HostModelProvider:
+    replies = iter(responses)
+    return HostModelProvider(lambda _request: next(replies))
+
 
 async def main(sandbox_dir: Path):
-    print("=" * 70)
-    print("DEMO: Sandboxed Filesystem & Declarative Permissions")
-    print("=" * 70)
+    print("=== Example 07: Sandboxed Filesystem & Declarative Permissions ===")
 
     # 1. Instantiate the sandbox and retrieve its 8 tools
     sandbox = LocalSandbox(root_dir=sandbox_dir)
     fs_tools = filesystem_tools(sandbox).tools
-    tool_map = {t.name: t for t in fs_tools}
-
-    print(f"\n1. Sandbox initialized at: {sandbox_dir}")
-    print(f"   Loaded {len(fs_tools)} filesystem tools: {list(tool_map.keys())}")
+    print(f"1. Loaded {len(fs_tools)} filesystem tools: {', '.join(item.name for item in fs_tools)}")
 
     # 2. Write and Read a file
-    print("\n2. Writing 'config.json' inside sandbox:")
-    write_res = await tool_map["write_file"](
-        path="config.json",
-        content='{"app": "ish-harness", "port": 8080, "debug": true}',
-    )
-    print(f"   {write_res}")
+    print("2. Writing 'config.json' inside sandbox:")
+    print(f"   {await sandbox.write_file('config.json', '{\"app\": \"ish-harness\", \"port\": 8080, \"debug\": true}')}")
 
-    print("\n3. Reading 'config.json':")
-    read_res = await tool_map["read_file"](path="config.json")
-    print(f"   Content:\n{read_res}")
+    print("3. Reading 'config.json':")
+    print(f"   {await sandbox.read_file('config.json')}")
 
     # 4. Edit file using exact replacement
-    print("\n4. Editing 'config.json' (changing port to 9090):")
-    edit_res = await tool_map["edit_file"](
-        path="config.json",
-        target='"port": 8080',
-        replacement='"port": 9090',
-    )
-    print(f"   {edit_res}")
+    print("4. Editing 'config.json' (changing port to 9090):")
+    print(f"   {await sandbox.edit_file('config.json', '\"port\": 8080', '\"port\": 9090')}")
 
     # 5. List directory contents
-    print("\n5. Listing directory:")
-    ls_res = await tool_map["ls"](path=".")
-    print(f"   Directory listing:\n{ls_res}")
+    print("5. Listing directory:")
+    print(f"   {await sandbox.ls('.')}")
 
     # 6. Pattern search with glob and grep
-    print("\n6. Searching for files with glob and grep:")
-    glob_res = await tool_map["glob"](pattern="*.json")
-    print(f"   glob(*.json) -> {glob_res}")
+    print("6. Searching for files with glob and grep:")
+    print(f"   glob(*.json) -> {await sandbox.glob('*.json')}")
+    print(f"   grep(9090) -> {await sandbox.grep('9090')}")
 
-    grep_res = await tool_map["grep"](query="9090")
-    print(f"   grep('9090') ->\n{grep_res}")
+    # 7. Path traversal is refused by the sandbox
+    print("7. Path traversal attempt on '../../etc/passwd':")
+    try:
+        await sandbox.read_file("../../etc/passwd")
+        print("   NOT BLOCKED")
+    except Exception:
+        print("   Blocked: the sandbox refused a path outside its root.")
 
-    # 7. In-process Python evaluation
-    print("\n7. In-process code evaluation with CodeEvaluator:")
-    eval_res = CodeEvaluator().eval_code("sum([x**2 for x in range(1, 11)])")
-    print(f"   eval_code('sum([x**2 for x in range(1, 11)])') -> {eval_res}")
+    # 8. An agent drives the same tools through a scripted host model
+    print("8. Agent using the filesystem tools:")
+    agent = Agent(request=AgentRequest(
+        agent_name="file_assistant",
+        model_provider=scripted(
+            ModelResponse(tool_calls=[ToolCall(name="write_file", arguments={"path": "notes.txt", "content": "Written by the agent."})]),
+            ModelResponse(tool_calls=[ToolCall(name="read_file", arguments={"path": "notes.txt"})]),
+            ModelResponse(content="I saved and re-read notes.txt."),
+        ),
+        instructions="You manage files inside the sandbox.",
+        tools=fs_tools,
+    ))
+    result = await agent.run_async("Save a note and read it back.")
+    print(f"   Assistant: {result.content}")
+    print(f"   Tool calls: {result.tool_calls_count}")
+    print(f"   notes.txt -> {await sandbox.read_file('notes.txt')}")
 
-    # 8. Declarative Permission Rules
-    print("\n8. Testing declarative permission enforcement:")
+    # 9. In-process Python evaluation
+    print("9. In-process code evaluation with CodeEvaluator:")
+    print(f"   eval_code('sum([x**2 for x in range(1, 11)])') -> {CodeEvaluator().eval_code('sum([x**2 for x in range(1, 11)])')}")
+
+    # 10. Declarative Permission Rules
+    print("10. Testing declarative permission enforcement:")
     permissions = [
         {"paths": [".env*", "secrets/**"], "operations": ["*"], "mode": "deny"},
         {"paths": ["*.json"], "operations": ["read", "write"], "mode": "allow"},
     ]
     perm_mgr = PermissionsManager(rules=permissions)
-
-    # Allowed access
-    allowed = perm_mgr.check(operation="read", path="config.json")
+    allowed = str(perm_mgr.check(operation="read", path="config.json")).lower()
+    denied = str(perm_mgr.check(operation="read", path=".env.secret")).lower()
     print(f"   Check read on 'config.json': allowed={allowed}")
-
-    # Denied access
-    denied = perm_mgr.check(operation="read", path=".env.secret")
     print(f"   Check read on '.env.secret': allowed={denied}")
 
-    # 9. Delete file
-    print("\n9. Deleting 'config.json' inside sandbox:")
-    del_res = await tool_map["delete"](path="config.json")
-    print(f"   {del_res}")
+    # 11. Delete file
+    print("11. Deleting 'config.json' inside sandbox:")
+    print(f"   {await sandbox.delete('config.json')}")
+    sandbox.close()
+
 
 if __name__ == "__main__":
     with TemporaryDirectory(prefix="ish-sandbox-demo-") as directory:

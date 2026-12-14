@@ -15,7 +15,7 @@ ISH is a Rust-powered runtime for tool-using AI agents and durable workflows. Ev
 
 ## Example coverage
 
-Each language has one standalone example per topic. The code is idiomatic for each SDK, so details differ between languages.
+Each language has one standalone example per topic. Every example number does the same thing in all six languages, with the same APIs and the same printed output, so the output of any language can be compared line by line with another. Models are replaced by a scripted host model provider (or a local stub), so every example runs offline and deterministically.
 
 | # | Topic | Python | TypeScript |
 | :--- | :--- | :--- | :--- |
@@ -42,13 +42,12 @@ The other languages use the same numbering and file name pattern:
 
 ### Notes on specific examples
 
-- **02 (workflows)** first runs replayable durable steps. It then builds a workflow graph with parallel branches, a bounded map, and a condition loop evaluated in Rust. The graph stores its state through an in-memory storage connector.
-- **02 APIs by language:**
-  - Python and TypeScript use `DurableWorkflow`.
-  - Go, C#, and Java use `WorkflowGraphBuilder` and implement the storage connector in the host language.
-  - Rust uses the shared `InMemoryStorageConnector`.
-- **02 replay:** the second graph run reuses the same workflow ID and connector, and completed callbacks do not run again. Example 02 runs offline.
-- **11 (workspace editing)** is a fixed sandbox walkthrough. It reads workspace guidance, then applies and checks a known edit. No model is involved.
+- **01, 05, 08, 09, 10, 11** run real agents against a scripted `HostModelProvider`; the scripted replies make the tool calls, so no model or key is needed.
+- **02 (workflows)** runs replayable durable steps, then a workflow graph with parallel branches, a bounded map and a condition loop evaluated in Rust, stored through an in-memory storage connector. The second run reuses the workflow ID and completed callbacks do not run again.
+- **04 (MCP)** starts a local MCP server over HTTP, lists its tools through an MCP client and lets an agent call one. The TypeScript example runs the server in a worker thread, because the `McpClient` constructor blocks the calling thread.
+- **05 (subagents)** gives the subagent an explicit name and description; the TypeScript SDK rejects a host subagent without a name.
+- **07 (sandbox)** In Python, `LocalSandbox` methods are coroutines and must be awaited. The other SDKs also offer synchronous forms.
+- **09 (streaming & server)** streams events in process, then serves `/health`, `/run` and `/stream` (SSE) over local HTTP. Python, TypeScript, Go, C# and Java use `AgentHttpServer`. The Rust crate exposes no `AgentHttpServer` handle (it lives behind the C ABI), so the Rust example serves the same three endpoints with a small tokio server built on the crate's `http_server` helpers.
 
 ---
 
@@ -56,19 +55,16 @@ The other languages use the same numbering and file name pattern:
 
 | Language | Version | Package |
 | :--- | :--- | :--- |
-| Python | 3.11+ | `ish-harness` 0.1.4 (PyPI) |
-| TypeScript | Node.js 22+ | `ish-harness` 0.1.4 (npm) |
+| Python | 3.11+ | `ish-harness` 0.1.5 (PyPI) |
+| TypeScript | Node.js 22+ | `ish-harness` 0.1.5 (npm) |
 | Rust | 1.97+ | `ish-harness` crate |
 | Go | 1.26+ | `github.com/ish-harness/ish-harness/sdks/go/ish` |
 | C# | .NET 10+ | `Ish.Harness` |
-| Java | JDK 25+ | `io.github.ish-harness:ish-harness` 0.1.4 |
+| Java | JDK 25+ | `io.github.ish-harness:ish-harness` 0.1.5 |
 
 ### Model provider keys
 
-Every example runs offline. These ones can also call a live model by name (for example `"gpt-4o-mini"`) when `OPENAI_API_KEY` is set:
-
-- Python: `01_quickstart.py`, `05_subagents.py`, `09_streaming_and_server.py` (a scripted host model answers when the key is not set)
-- TypeScript, Java: the live model turn in the quickstart (skipped when the key is not set)
+None are needed. Every example runs offline against a scripted host model or a local stub.
 
 ---
 
@@ -103,11 +99,11 @@ mvn -f ../ish-harness/sdks/java/pom.xml install -DskipTests
 What to know about this setup:
 
 - **Native library:** on Linux use `libish_core.so`; on Windows use `ish_core.dll`.
-- **Same revision:** the native library must come from the same ish-harness revision as the SDK sources. The SDKs require C ABI 2.0 or newer (467 operations).
+- **Same revision:** the native library must come from the same ish-harness revision as the SDK sources. The SDKs require C ABI 3.0 (473 operations).
 - **`ISH_NATIVE_LIBRARY`:** Python, Go, C#, and Java load the library from this variable in a source checkout. Python uses `ctypes`; Go uses cgo; C# uses P/Invoke; Java uses the FFM API.
 - **TypeScript:** `npm run build:native` builds `ish-core` and copies `libish_core` into the SDK's `native/<platform>/` folder, so `ISH_NATIVE_LIBRARY` is optional.
 - **Rust:** uses the sibling crates through Cargo path dependencies.
-- **Java version:** `java/pom.xml` depends on SDK version 0.1.4, so the sibling checkout's Java SDK must be at 0.1.4.
+- **Java version:** `java/pom.xml` depends on SDK version 0.1.5, so the sibling checkout's Java SDK must be at 0.1.5.
 
 ---
 
@@ -116,7 +112,7 @@ What to know about this setup:
 Install from PyPI. Example 09 also needs `httpx` for its HTTP client calls.
 
 ```bash
-pip install ish-harness==0.1.4 httpx
+pip install ish-harness==0.1.5 httpx
 python python/02_workflows.py
 ```
 

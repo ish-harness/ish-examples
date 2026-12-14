@@ -1089,7 +1089,7 @@ checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
 
 [[package]]
 name = "ish-caps"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1110,7 +1110,7 @@ dependencies = [
 
 [[package]]
 name = "ish-context"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "hex",
  "ish-data-plane",
@@ -1127,7 +1127,7 @@ dependencies = [
 
 [[package]]
 name = "ish-core"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1167,7 +1167,7 @@ dependencies = [
 
 [[package]]
 name = "ish-data-plane"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1190,7 +1190,7 @@ dependencies = [
 
 [[package]]
 name = "ish-engine"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1213,7 +1213,7 @@ dependencies = [
 
 [[package]]
 name = "ish-eval"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "ish-data-plane",
  "serde",
@@ -1235,7 +1235,7 @@ dependencies = [
 
 [[package]]
 name = "ish-harness"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "ish-core",
  "tokio",
@@ -1243,7 +1243,7 @@ dependencies = [
 
 [[package]]
 name = "ish-models"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "eventsource-stream",
@@ -1259,7 +1259,7 @@ dependencies = [
 
 [[package]]
 name = "ish-server"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1289,7 +1289,7 @@ dependencies = [
 
 [[package]]
 name = "ish-storage"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "chrono",
  "ish-data-plane",
@@ -1306,7 +1306,7 @@ dependencies = [
 
 [[package]]
 name = "ish-testkit"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "ish-data-plane",
  "ish-engine",
@@ -1317,7 +1317,7 @@ dependencies = [
 
 [[package]]
 name = "ish-workflows"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "futures",

@@ -4,62 +4,120 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/ish-harness/ish-harness/sdks/go/ish"
 )
 
+// number reads a JSON number that may arrive as float64 or json.Number.
+func number(v any) float64 {
+	switch n := v.(type) {
+	case float64:
+		return n
+	case json.Number:
+		f, _ := n.Float64()
+		return f
+	case int:
+		return float64(n)
+	}
+	return 0
+}
+
 func run02Workflows() error {
 	fmt.Println("=== Example 02: Durable Workflows ===")
-
 	client, err := ish.NewClient("")
 	if err != nil {
 		return err
 	}
 	defer client.Close()
 
-	store, err := ish.NewPersistenceStore(client, ish.PersistenceCreateRequest{})
+	directory, err := os.MkdirTemp("", "ish-workflow-demo-")
 	if err != nil {
 		return err
 	}
-	defer store.Close()
-	const workflowID = "wf-data-pipeline-go"
+	defer os.RemoveAll(directory)
+	persistence, err := ish.NewPersistenceStore(client, ish.PersistenceCreateRequest{Path: ptr(filepath.Join(directory, "workflow.db"))})
+	if err != nil {
+		return err
+	}
+	err = runOnboarding(client, persistence)
+	persistence.Close()
+	if err != nil {
+		return err
+	}
+	return runWorkflowControlFlow(client)
+}
 
-	step1, err := client.WorkflowRunStep(ish.WorkflowRunStepRequest{
-		Handle:     store.Handle,
-		WorkflowId: new(workflowID),
-		StepName:   new("extract_data"),
-		Operation:  "crypto.sha256",
-		Input:      map[string]any{"text": "raw_records"},
-	})
+func runOnboarding(client *ish.Client, persistence *ish.PersistenceStore) error {
+	counts := map[string]int{}
+	order := []string{"fetch_user", "enrich_profile", "generate_report"}
+	summary := func() string {
+		parts := make([]string, 0, len(order))
+		for _, name := range order {
+			parts = append(parts, fmt.Sprintf("%s=%d", name, counts[name]))
+		}
+		return strings.Join(parts, " ")
+	}
+	// Step callbacks receive the workflow state and return the next state.
+	step := func(name string, fn func(state map[string]any) map[string]any) ish.ExecutorHandler {
+		return ish.ExecutorFunc(func(_ context.Context, input any) (any, error) {
+			counts[name]++
+			state, _ := input.(map[string]any)
+			next := map[string]any{}
+			for k, v := range state {
+				next[k] = v
+			}
+			for k, v := range fn(state) {
+				next[k] = v
+			}
+			return next, nil
+		})
+	}
+	workflow, err := ish.NewDurableWorkflow(client, "wf_onboarding_ada_001", ish.PersistenceCreateRequest{}, persistence)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Step 1 extract_data result: %v\n", step1.Output)
+	// Rust runs the steps in order, feeding each output into the next step.
+	workflow.Entry("fetch_user").
+		AddStep("fetch_user", step("fetch_user", func(map[string]any) map[string]any {
+			return map[string]any{"name": "Ada Lovelace", "role": "Mathematician"}
+		}), nil).
+		AddStep("enrich_profile", step("enrich_profile", func(map[string]any) map[string]any {
+			return map[string]any{"projects": []any{"Analytical Engine", "First Algorithm"}, "verified": true}
+		}), nil).
+		AddStep("generate_report", step("generate_report", func(state map[string]any) map[string]any {
+			projects := []string{}
+			for _, p := range state["projects"].([]any) {
+				projects = append(projects, p.(string))
+			}
+			return map[string]any{"report": fmt.Sprintf("Report for %v (%v): verified=%v, projects=%s",
+				state["name"], state["role"], state["verified"], strings.Join(projects, ", "))}
+		}), nil).
+		AddEdge("fetch_user", "enrich_profile").
+		AddEdge("enrich_profile", "generate_report").
+		AddEdge("generate_report", "END")
 
-	step2, err := client.WorkflowRunStep(ish.WorkflowRunStepRequest{
-		Handle:     store.Handle,
-		WorkflowId: new(workflowID),
-		StepName:   new("transform_data"),
-		Operation:  "crypto.sha256",
-		Input:      map[string]any{"text": fmt.Sprintf("%v", step1.Output)},
-	})
+	ctx := context.Background()
+	fmt.Println("PART 1: Durable onboarding pipeline with step memoization")
+	run1, err := workflow.Run(ctx, map[string]any{"user_id": "usr_ada"})
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Step 2 transform_data result: %v\n", step2.Output)
-
-	steps, err := store.GetWorkflowSteps(ish.PersistenceWorkflowStepsRequest{WorkflowId: new(workflowID)})
+	fmt.Printf("Run 1 report: %v\n", run1.State.(map[string]any)["report"])
+	fmt.Printf("Step invocations after run 1: %s\n", summary())
+	run2, err := workflow.Run(ctx, map[string]any{"user_id": "usr_ada"})
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Workflow Steps Recorded: %d\n", len(steps.Steps))
-	if err := runWorkflowControlFlow(client); err != nil {
-		return err
-	}
+	fmt.Printf("Run 2 report: %v\n", run2.State.(map[string]any)["report"])
+	fmt.Printf("Step invocations after replay: %s\n", summary())
 	return nil
 }
 
@@ -146,74 +204,64 @@ func (m *exampleMemoryConnector) Delete(collection, key string) (bool, error) {
 }
 
 func runWorkflowControlFlow(client *ish.Client) error {
-	fmt.Println("\n=== Rust-routed fan-out, map, condition loop, and connector replay ===")
+	fmt.Println("PART 2: Rust-routed fan-out, map, condition loop and connector replay")
 	ctx := context.Background()
 	mode := ish.PersistenceOpenConnectorRequestModeMemory
 	overflow := ish.PersistenceOpenConnectorRequestOverflowPolicyReject
 	store, err := client.OpenStorageConnector(ctx, ish.PersistenceOpenConnectorRequest{
-		Mode: &mode, Capacity: new(int64(128)), OverflowPolicy: &overflow,
+		Mode: &mode, Capacity: ptr(int64(128)), OverflowPolicy: &overflow,
 	}, newExampleMemoryConnector())
 	if err != nil {
 		return err
 	}
 	defer store.Close()
-	stepKind := ish.GraphNodeKindStep
-	mapKind := ish.GraphNodeKindMapFanOut
-	graph := ish.NewWorkflowGraphBuilder().Entry("start").MaxSteps(24).
-		AddStep("start", "noop").AddStep("left", "left").AddStep("right", "right").
-		AddNode(ish.GraphNode{Id: "join", Handler: "noop", Kind: &stepKind, Join: new(true)}).
-		AddNode(ish.GraphNode{Id: "map", Handler: "map_item", Kind: &mapKind, ItemsPath: new("items"), OutputKey: new("mapped"), MaxConcurrency: new(int64(2))}).
-		AddNode(ish.GraphNode{Id: "draft", Handler: "increment", Kind: &stepKind, MaxVisits: new(int64(4))}).AddStep("verify", "noop").
-		AddParallelEdge("start", "left", "right").AddEdge("left", "join").AddEdge("right", "join").
-		AddEdge("join", "map").AddEdge("map", "draft").AddEdge("draft", "verify").
-		SetConditionalEdge("verify", ish.ConditionalEdges{
-			Branches: []ish.ConditionalBranch{{When: ish.ConditionLt("score", 1.0), To: "draft"}},
-			Default:  "END",
-		}).
-		SetReducer("ordered", ish.StateReducerAppend).SetReducer("sum", ish.StateReducerSum).
-		Build()
+
 	var calls atomic.Int32
-	handle := func(_ context.Context, name string, input any) (any, error) {
-		calls.Add(1)
-		state, _ := input.(map[string]any)
-		switch name {
-		case "left":
-			return map[string]any{"ordered": []any{"left"}, "sum": 1}, nil
-		case "right":
-			return map[string]any{"ordered": []any{"right"}, "sum": 2}, nil
-		case "map_item":
-			return state["item"], nil
-		case "increment":
-			var score float64
-			switch v := state["score"].(type) {
-			case float64:
-				score = v
-			case json.Number:
-				score, _ = v.Float64()
-			}
-			return map[string]any{"score": score + 0.5}, nil
-		default:
-			return map[string]any{}, nil
-		}
+	step := func(fn func(state map[string]any) any) ish.ExecutorHandler {
+		return ish.ExecutorFunc(func(_ context.Context, input any) (any, error) {
+			calls.Add(1)
+			state, _ := input.(map[string]any)
+			return fn(state), nil
+		})
 	}
-	req := ish.WorkflowGraphRunRequest{
-		Graph:        graph,
-		Handle:       store.Handle,
-		WorkflowId:   "wf-control-flow-example",
-		InitialState: map[string]any{"items": []any{"a", "b", "c"}, "score": 0.0},
+	noop := step(func(map[string]any) any { return map[string]any{} })
+	workflow, err := ish.NewDurableWorkflow(client, "wf-control-flow-example", ish.PersistenceCreateRequest{}, store)
+	if err != nil {
+		return err
 	}
-	first, err := client.WorkflowGraphRunHandlers(ctx, req, nil, ish.StepFunc(handle))
+	defer workflow.Close()
+	workflow.Entry("start").MaxSteps(24).
+		AddStep("start", noop, nil).
+		AddStep("left", step(func(map[string]any) any { return map[string]any{"ordered": []any{"left"}, "sum": 1} }), nil).
+		AddStep("right", step(func(map[string]any) any { return map[string]any{"ordered": []any{"right"}, "sum": 2} }), nil).
+		AddJoinStep("join", noop, nil).
+		AddMapStep("map", step(func(state map[string]any) any {
+			time.Sleep(2 * time.Millisecond)
+			return state["item"]
+		}), "items", "mapped", 2, nil).
+		AddStep("draft", step(func(state map[string]any) any {
+			return map[string]any{"score": number(state["score"]) + 0.5}
+		}), &ish.WorkflowStepOptions{MaxVisits: ptr(int64(4))}).
+		AddStep("verify", noop, nil).
+		AddParallel("start", "left", "right").
+		AddEdge("left", "join").AddEdge("right", "join").
+		AddEdge("join", "map").AddEdge("map", "draft").AddEdge("draft", "verify").
+		AddConditional("verify", []ish.ConditionalBranch{{When: ish.ConditionLt("score", 1.0), To: "draft"}}, "END").
+		SetReducer("ordered", ish.StateReducerAppend).SetReducer("sum", ish.StateReducerSum)
+
+	initial := map[string]any{"items": []any{"a", "b", "c"}, "score": 0.0}
+	first, err := workflow.Run(ctx, initial)
 	if err != nil {
 		return err
 	}
 	after := calls.Load()
-	replay, err := client.WorkflowGraphRunHandlers(ctx, req, nil, ish.StepFunc(handle))
+	replay, err := workflow.Run(ctx, initial)
 	if err != nil {
 		return err
 	}
 	if !reflect.DeepEqual(first.State, replay.State) || calls.Load() != after {
 		return fmt.Errorf("workflow replay changed state or called steps again")
 	}
-	fmt.Printf("Connector-backed run: %v\nReplay callback additions: %d\n", first.State, calls.Load()-after)
+	fmt.Printf("Connector-backed run: %s\nReplay callback additions: %d\n", canonical(first.State), calls.Load()-after)
 	return nil
 }

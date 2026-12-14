@@ -10,4 +10,4 @@ ish-workflows = { path = "../../ish-harness/crates/ish-workflows" }
 serde_json = "1.0"
 uuid = { version = "1", features = ["v4"] }
 async-trait = "0.1"
-tokio = { version = "1", features = ["rt-multi-thread"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "net", "io-util", "macros"] }
