@@ -12,6 +12,6 @@
     "skills": "node 03_skills.mjs"
   },
   "dependencies": {
-    "ish-harness": "file:../../ish-harness/sdks/typescript"
+    "ish-harness": "0.1.6"
   }
 }

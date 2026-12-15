@@ -9,72 +9,103 @@ Demonstrates:
 import asyncio
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from ish import Agent, AgentRequest, AgentsMdMemory, HostModelProvider, MemoryStore, ModelResponse, ToolCall
+
+from ish import (
+    AgentHandlers,
+    AgentRunRequest,
+    AgentsMdAppendPitfallRequest,
+    AgentsMdCreateRequest,
+    AgentsMdLoadRequest,
+    AgentsMdMemory,
+    ClientOptions,
+    IshClient,
+    MemoryAgentToolsRequest,
+    MemoryCreateRequest,
+    MemoryGetRequest,
+    MemoryPromptRequest,
+    MemorySearchRequest,
+    MemoryStore,
+    MemoryStoreRequest,
+    ModelHandler,
+    ModelResponse,
+    ToolCall,
+)
 
 
-def scripted(*responses: ModelResponse) -> HostModelProvider:
+def scripted(*responses: ModelResponse) -> ModelHandler:
     replies = iter(responses)
-    return HostModelProvider(lambda _request: next(replies))
+
+    async def reply(request, chunks, cancellation):
+        return next(replies)
+
+    return ModelHandler.asynchronous(reply)
 
 
-async def demo_scoped_memory():
+async def demo_scoped_memory(client: IshClient):
     print("=== Example 06: Scoped Memory & AGENTS.md ===")
     print("PART 1: Rust-backed Scoped In-Memory Store")
 
     # MemoryStore is process-local. Use a separate durable workflow or
     # application storage layer when memories must survive process restarts.
-    store = MemoryStore()
+    store = await MemoryStore.create_async(client, MemoryCreateRequest())
 
     # 1. Store memories across different scopes
-    store.store(key="user_name", content="Dr. Eleanor Vance", scope="user")
-    store.store(key="preferred_format", content="Bullet points with LaTeX math", scope="user")
-    store.store(key="db_host", content="prod-cluster.internal:5432", scope="global")
-    store.store(key="session_context", content="Debugging memory leak in worker pool", scope="thread")
+    for key, content, scope in (
+        ("user_name", "Dr. Eleanor Vance", "user"),
+        ("preferred_format", "Bullet points with LaTeX math", "user"),
+        ("db_host", "prod-cluster.internal:5432", "global"),
+        ("session_context", "Debugging memory leak in worker pool", "thread"),
+    ):
+        await store.store_async(MemoryStoreRequest(key=key, content=content, scope=scope))
     print("1. Stored memories in the Rust-backed scoped store.")
 
     # 2. Retrieve memories by key
     print("2. Direct memory recall by key:")
-    print(f"   user:user_name -> '{store.get('user_name', scope='user')}'")
-    print(f"   user:preferred_format -> '{store.get('preferred_format', scope='user')}'")
+    for key in ("user_name", "preferred_format"):
+        value = (await store.get_async(MemoryGetRequest(key=key, scope="user"))).value
+        print(f"   user:{key} -> '{value}'")
 
     # 3. Substring search across all scopes
     print("3. Substring search across all scopes:")
-    for r in store.search("cluster")["results"]:
-        print(f"   Found [{r['scope'].upper()}] {r['key']} = {r['content']}")
+    for r in (await store.search_async(MemorySearchRequest(query="cluster"))).results:
+        print(f"   Found [{r.scope.upper()}] {r.key} = {r.content}")
 
-    # 4. Integrate memory through the common Agent fields; a scripted model uses the memory tools
+    # 4. Integrate memory through the request fields; a scripted model uses the memory tools
     print("4. Attaching Rust-generated memory instructions and tools explicitly:")
-    tools = store.agent_tools()
+    tools = (await store.agent_tools_async(MemoryAgentToolsRequest())).tools
     print(f"   Agent tools: {', '.join(item.name for item in tools)}")
-    agent = Agent(request=AgentRequest(
+    prompt_block = (await store.get_system_prompt_block_async(MemoryPromptRequest())).prompt_block
+    prompt = "What is my preferred output format?"
+    request = AgentRunRequest(
         agent_name="memory_assistant",
-        model_provider=scripted(
-            ModelResponse(tool_calls=[
-                ToolCall(name="recall_memory", arguments={"query": "preferred_format", "scope": "user"}),
-                ToolCall(name="persist_memory", arguments={"key": "last_question", "content": "Asked for the preferred output format", "scope": "thread"}),
-            ]),
-            ModelResponse(content="Your preferred output format is bullet points with LaTeX math."),
-        ),
-        instructions="\n\n".join(
+        system_prompt="\n\n".join(
             part
             for part in (
                 "You are an assistant with scoped memory. Always call recall_memory to look up user preferences before answering.",
-                store.get_system_prompt_block(),
+                prompt_block,
             )
             if part
         ),
+        user_prompt=prompt,
         tools=tools,
+    )
+    handlers = AgentHandlers(model=scripted(
+        ModelResponse(tool_calls=[
+            ToolCall(name="recall_memory", arguments={"query": "preferred_format", "scope": "user"}),
+            ToolCall(name="persist_memory", arguments={"key": "last_question", "content": "Asked for the preferred output format", "scope": "thread"}),
+        ]),
+        ModelResponse(content="Your preferred output format is bullet points with LaTeX math."),
     ))
-    prompt = "What is my preferred output format?"
     print(f"   User: {prompt}")
-    result = await agent.run_async(prompt)
+    result = await client.agent_run_async(request, handlers)
     print(f"   Assistant: {result.content}")
     print(f"   Tool calls: {result.tool_calls_count}")
-    print(f"   Memory persisted by the agent: {store.get('last_question', scope='thread')}")
-    store.close()
+    persisted = (await store.get_async(MemoryGetRequest(key="last_question", scope="thread"))).value
+    print(f"   Memory persisted by the agent: {persisted}")
+    await store.close_async()
 
 
-def demo_agents_md(directory: Path):
+async def demo_agents_md(client: IshClient, directory: Path):
     print("PART 2: AGENTS.md Repository Memory & Automated Pitfall Recording")
 
     demo_agents_file = directory / "AGENTS.md"
@@ -83,25 +114,30 @@ def demo_agents_md(directory: Path):
     with demo_agents_file.open("w", encoding="utf-8") as f:
         f.write("# Project Conventions\n\n- All API endpoints must return ISO 8601 timestamps.\n- Use async def for all I/O calls.\n")
 
-    repo_mem = AgentsMdMemory(path=str(demo_agents_file))
+    repo_mem = await AgentsMdMemory.create_async(client, AgentsMdCreateRequest(path=str(demo_agents_file)))
     print("1. Initial Loaded AGENTS.md:")
-    print(repo_mem.load())
+    print((await repo_mem.load_async(AgentsMdLoadRequest())).content)
 
     # Record newly learned pitfall
     print("2. Recording new pitfall observed during execution...")
-    repo_mem.append_pitfall(
+    await repo_mem.append_pitfall_async(AgentsMdAppendPitfallRequest(
         pitfall="Never mutate shared dictionary in place during concurrent coroutines.",
         context="Worker pool race condition",
-    )
+    ))
 
     print("3. Updated AGENTS.md with Pitfalls Section:")
-    print(repo_mem.load())
+    print((await repo_mem.load_async(AgentsMdLoadRequest())).content)
+    await repo_mem.close_async()
 
 
 async def main():
-    await demo_scoped_memory()
-    with TemporaryDirectory(prefix="ish-memory-demo-") as directory:
-        demo_agents_md(Path(directory))
+    client = await IshClient.open_async(ClientOptions())
+    try:
+        await demo_scoped_memory(client)
+        with TemporaryDirectory(prefix="ish-memory-demo-") as directory:
+            await demo_agents_md(client, Path(directory))
+    finally:
+        await client.close_async()
 
 
 if __name__ == "__main__":

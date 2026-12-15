@@ -13,18 +13,28 @@ namespace Ish.Examples;
 /// <summary>Small helpers shared by the examples: host tools, a scripted host model and canonical JSON output.</summary>
 public static class Helpers
 {
-    /// <summary>A host tool the agent's model can call.</summary>
-    public static Tool MakeTool(string name, string description, object parameters, Func<JsonElement, object?> execute, bool requiresApproval = false) => new()
+    /// <summary>A host tool the agent's model can call: the descriptor tells the model what it is, the handler runs it.</summary>
+    public static HostTool MakeTool(string name, string description, object parameters, Func<JsonElement, object?> execute, bool requiresApproval = false) => new()
     {
-        Name = name,
-        RequiresApproval = requiresApproval ? true : null,
-        Description = description,
-        Parameters = JsonSerializer.SerializeToElement(parameters),
-        Execute = (arguments, _) => execute(arguments),
+        Descriptor = new ToolDescriptor
+        {
+            Name = name,
+            Description = description,
+            Parameters = JsonSerializer.SerializeToElement(parameters).Deserialize<Dictionary<string, JsonElement>>(),
+            RequiresApproval = requiresApproval ? true : null,
+        },
+        Handler = ToolHandler.Blocking((_, arguments, _) => JsonSerializer.SerializeToElement(execute(arguments))),
+    };
+
+    /// <summary>A host subagent: the handler receives the task arguments (prompt, ...) and returns its answer.</summary>
+    public static HostSubagent MakeSubagent(string name, string description, Func<JsonElement, object?> execute) => new()
+    {
+        Descriptor = new HostSubagentDescriptor { Name = name, Description = description },
+        Handler = ToolHandler.Blocking((_, arguments, _) => JsonSerializer.SerializeToElement(execute(arguments))),
     };
 
     /// <summary>One model tool call.</summary>
-    public static ToolCall Call(string id, string name, object arguments) => new() { Id = id, Name = name, Arguments = arguments };
+    public static ToolCall Call(string name, object arguments) => new() { Name = name, Arguments = JsonSerializer.SerializeToElement(arguments) };
 
     /// <summary>A model turn that calls tools.</summary>
     public static ModelResponse Calls(params ToolCall[] calls) => new() { ToolCalls = calls };
@@ -33,16 +43,20 @@ public static class Helpers
     public static ModelResponse Reply(string content) => new() { Content = content };
 
     /// <summary>A host model that answers from a fixed list of responses, one per model turn.</summary>
-    public static HostModelProvider Scripted(params ModelResponse[] responses)
+    public static ModelHandler Scripted(params ModelResponse[] responses)
     {
         var next = 0;
-        return new HostModelProvider((HostModelHandler)((_, _) =>
+        return ModelHandler.Blocking((_, _, _) =>
         {
             var index = Interlocked.Increment(ref next) - 1;
             if (index >= responses.Length) throw new InvalidOperationException($"scripted model has no response for turn {index + 1}");
             return responses[index];
-        }));
+        });
     }
+
+    /// <summary>Tool descriptors returned by `agent_tools` operations, as the request's typed descriptors.</summary>
+    public static IReadOnlyList<ToolDescriptor> Descriptors<T>(IEnumerable<T> tools) =>
+        JsonSerializer.Deserialize<List<ToolDescriptor>>(JsonSerializer.Serialize(tools))!;
 
     /// <summary>Finds the shared python/skills directory by walking up from the working and the output directory.</summary>
     public static string SkillsDir()

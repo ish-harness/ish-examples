@@ -1,5 +1,4 @@
 pub mod example01_quickstart;
-pub mod helpers;
 pub mod example02_workflows;
 pub mod example03_skills;
 pub mod example04_mcp_tools;
@@ -10,6 +9,7 @@ pub mod example08_approval_gates;
 pub mod example09_streaming_and_server;
 pub mod example10_interceptors_and_guardrails;
 pub mod example11_cli_coding_agent;
+pub mod helpers;
 
 use std::error::Error;
 use std::path::PathBuf;
@@ -17,7 +17,11 @@ use std::path::PathBuf;
 pub fn resolve_skills_dir() -> Option<PathBuf> {
     let mut dir = std::env::current_dir().ok()?;
     for _ in 0..6 {
-        for rel in ["python/skills", "examples/python/skills", "ish-examples/python/skills"] {
+        for rel in [
+            "python/skills",
+            "examples/python/skills",
+            "ish-examples/python/skills",
+        ] {
             let candidate = dir.join(rel);
             if candidate.is_dir() {
                 return Some(candidate);
@@ -64,8 +68,10 @@ pub fn run_11_cli_coding_agent() -> Result<(), Box<dyn Error>> {
     example11_cli_coding_agent::run()
 }
 
+type Step = fn() -> Result<(), Box<dyn Error>>;
+
 pub fn run_all() -> Result<(), Box<dyn Error>> {
-    let steps: [(&str, fn() -> Result<(), Box<dyn Error>>); 11] = [
+    let steps: [(&str, Step); 11] = [
         ("01_quickstart", run_01_quickstart),
         ("02_workflows", run_02_workflows),
         ("03_skills", run_03_skills),
@@ -75,7 +81,10 @@ pub fn run_all() -> Result<(), Box<dyn Error>> {
         ("07_sandboxed_filesystem", run_07_sandboxed_filesystem),
         ("08_approval_gates", run_08_approval_gates),
         ("09_streaming_and_server", run_09_streaming_and_server),
-        ("10_interceptors_and_guardrails", run_10_interceptors_and_guardrails),
+        (
+            "10_interceptors_and_guardrails",
+            run_10_interceptors_and_guardrails,
+        ),
         ("11_cli_coding_agent", run_11_cli_coding_agent),
     ];
     for (name, func) in steps {

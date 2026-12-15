@@ -11,7 +11,7 @@ import (
 
 func run11CliCodingAgent() error {
 	fmt.Println("=== Example 11: Sandboxed Workspace Editing ===")
-	client, err := ish.NewClient("")
+	client, err := ish.OpenIshClient(ish.ClientOptions{})
 	if err != nil {
 		return err
 	}
@@ -32,45 +32,47 @@ func run11CliCodingAgent() error {
 		return err
 	}
 
-	sandbox, err := ish.NewLocalSandbox(&workspace, nil, nil, nil, nil, nil, nil, nil, nil)
+	sandbox, err := ish.CreateSandbox(client, ish.SandboxCreateRequest{RootDir: &workspace})
 	if err != nil {
 		return err
 	}
 	defer sandbox.Close()
 
 	fmt.Println("1. Workspace AGENTS.md:")
-	out, err := sandbox.ReadFile("AGENTS.md", nil, nil)
+	guidelines, err := sandbox.ReadFile(ish.SandboxReadFileRequest{Path: ptr("AGENTS.md")})
 	if err != nil {
 		return err
 	}
-	fmt.Println(out)
+	fmt.Println(guidelines.Output)
 	fmt.Println("2. Original math.py:")
-	if out, err = sandbox.ReadFile("math.py", nil, nil); err != nil {
+	original, err := sandbox.ReadFile(ish.SandboxReadFileRequest{Path: ptr("math.py")})
+	if err != nil {
 		return err
 	}
-	fmt.Println(out)
+	fmt.Println(original.Output)
 
 	fmt.Println("3. Agent fixing math.py with the sandbox tools")
-	toolSet, err := ish.FilesystemTools(sandbox, nil)
+	fsTools, err := sandbox.AgentTools(ish.SandboxToolsRequest{})
 	if err != nil {
 		return err
 	}
-	fsTools, err := ish.ToolFromDescriptors(toolSet.Tools())
+	tools, err := convert[[]ish.ToolDescriptor](fsTools.Tools)
 	if err != nil {
 		return err
 	}
-	agent := ish.NewAgent(client, ish.AgentRequest{
-		AgentName: ptr("cli_coding_agent"),
-		ModelProvider: scripted(
-			callsReply(call("call_1", "read_file", map[string]any{"path": "AGENTS.md"})),
-			callsReply(call("call_2", "edit_file", map[string]any{"path": "math.py", "target": "return a - b", "replacement": "return a + b"})),
-			callsReply(call("call_3", "read_file", map[string]any{"path": "math.py"})),
-			reply("Fixed add() in math.py and verified the change."),
-		),
-		Instructions: ptr("You are a coding agent. Follow the workspace guidelines and verify every fix."),
-		Tools:        fsTools,
-	})
-	result, err := agent.Run(context.Background(), "Fix the bug in math.py.")
+	request := ish.AgentRunRequest{
+		AgentName:    ptr("cli_coding_agent"),
+		SystemPrompt: ptr("You are a coding agent. Follow the workspace guidelines and verify every fix."),
+		UserPrompt:   ptr("Fix the bug in math.py."),
+		Tools:        tools,
+	}
+	handlers := ish.AgentHandlers{Model: scripted(
+		callsReply(call("call_1", "read_file", map[string]any{"path": "AGENTS.md"})),
+		callsReply(call("call_2", "edit_file", map[string]any{"path": "math.py", "target": "return a - b", "replacement": "return a + b"})),
+		callsReply(call("call_3", "read_file", map[string]any{"path": "math.py"})),
+		reply("Fixed add() in math.py and verified the change."),
+	)}
+	result, err := client.AgentRun(context.Background(), request, handlers)
 	if err != nil {
 		return err
 	}
@@ -78,9 +80,10 @@ func run11CliCodingAgent() error {
 	fmt.Printf("   Tool calls: %d\n", result.ToolCallsCount)
 
 	fmt.Println("4. Patched math.py:")
-	if out, err = sandbox.ReadFile("math.py", nil, nil); err != nil {
+	patched, err := sandbox.ReadFile(ish.SandboxReadFileRequest{Path: ptr("math.py")})
+	if err != nil {
 		return err
 	}
-	fmt.Println(out)
+	fmt.Println(patched.Output)
 	return nil
 }

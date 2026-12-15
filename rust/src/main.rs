@@ -20,7 +20,9 @@ fn main() {
         "07" | "07_sandbox" | "07_sandboxed_filesystem" | "sandbox" => {
             examples::run_07_sandboxed_filesystem()
         }
-        "08" | "08_approval" | "08_approval_gates" | "approval" => examples::run_08_approval_gates(),
+        "08" | "08_approval" | "08_approval_gates" | "approval" => {
+            examples::run_08_approval_gates()
+        }
         "09" | "09_streaming" | "09_streaming_and_server" | "streaming" => {
             examples::run_09_streaming_and_server()
         }

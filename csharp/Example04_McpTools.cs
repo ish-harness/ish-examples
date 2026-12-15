@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Net;
+using System.IO;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
@@ -31,41 +32,51 @@ public static class Example04_McpTools
         return string.Create(CultureInfo.InvariantCulture, $"{amount:F2} {source} = {amount / Rate(source) * Rate(target):F2} {target}");
     }
 
-    private static McpServer BuildServer(IshClient ish)
+    /// <summary>Registers both tools and returns the server with the handler for each registered name.</summary>
+    private static (McpServer Server, Dictionary<string, ToolHandler> Handlers) BuildServer(IshClient client)
     {
-        var server = new McpServer(ish, "sample-mcp-server", "1.0.0");
-        server.AddTool(new Dictionary<string, object?>
+        var server = McpServer.Create(client, new McpServerCreateRequest { ServerName = "sample-mcp-server", ServerVersion = "1.0.0" });
+        var handlers = new Dictionary<string, ToolHandler>();
+        var tools = new (object Descriptor, Func<JsonElement, string> Function)[]
         {
-            ["name"] = "lookup_stock_price",
-            ["description"] = "Fetch the latest stock price and ticker statistics.",
-            ["inputSchema"] = new
+            (new
             {
-                type = "object",
-                properties = new { symbol = new { type = "string", description = "Stock ticker symbol (e.g. AAPL, GOOG)" } },
-                required = new[] { "symbol" },
-            },
-        }, (arguments, _) => ValueTask.FromResult<object?>(LookupStockPrice(arguments)));
-        server.AddTool(new Dictionary<string, object?>
-        {
-            ["name"] = "calculate_currency_exchange",
-            ["description"] = "Convert an amount between two currencies.",
-            ["inputSchema"] = new
-            {
-                type = "object",
-                properties = new
+                name = "lookup_stock_price",
+                description = "Fetch the latest stock price and ticker statistics.",
+                inputSchema = new
                 {
-                    amount = new { type = "number", description = "Amount to convert" },
-                    from_currency = new { type = "string", description = "Base currency code (e.g. USD)" },
-                    to_currency = new { type = "string", description = "Target currency code (e.g. EUR)" },
+                    type = "object",
+                    properties = new { symbol = new { type = "string", description = "Stock ticker symbol (e.g. AAPL, GOOG)" } },
+                    required = new[] { "symbol" },
                 },
-                required = new[] { "amount", "from_currency", "to_currency" },
-            },
-        }, (arguments, _) => ValueTask.FromResult<object?>(CalculateCurrencyExchange(arguments)));
-        return server;
+            }, LookupStockPrice),
+            (new
+            {
+                name = "calculate_currency_exchange",
+                description = "Convert an amount between two currencies.",
+                inputSchema = new
+                {
+                    type = "object",
+                    properties = new
+                    {
+                        amount = new { type = "number", description = "Amount to convert" },
+                        from_currency = new { type = "string", description = "Base currency code (e.g. USD)" },
+                        to_currency = new { type = "string", description = "Target currency code (e.g. EUR)" },
+                    },
+                    required = new[] { "amount", "from_currency", "to_currency" },
+                },
+            }, CalculateCurrencyExchange),
+        };
+        foreach (var (descriptor, function) in tools)
+        {
+            var registered = server.Register(new McpServerRegisterRequest { Kind = "tool", Descriptor = JsonSerializer.SerializeToElement(descriptor), HasHandler = true });
+            handlers[registered.Handler] = ToolHandler.Blocking((_, arguments, _) => JsonSerializer.SerializeToElement(function(arguments)));
+        }
+        return (server, handlers);
     }
 
     /// <summary>Serves the MCP server over HTTP on a free local port; Rust validates every request and builds every response.</summary>
-    private static (HttpListener Listener, string Url) ServeMcp(McpServer server)
+    private static (HttpListener Listener, string Url) ServeMcp(McpServer server, Dictionary<string, ToolHandler> handlers)
     {
         var probe = new TcpListener(IPAddress.Loopback, 0);
         probe.Start();
@@ -80,15 +91,16 @@ public static class Example04_McpTools
             {
                 HttpListenerContext context;
                 try { context = await listener.GetContextAsync(); } catch { return; }
-                using var reader = new System.IO.StreamReader(context.Request.InputStream, Encoding.UTF8);
-                var reply = await server.HandleRequestAsync(await reader.ReadToEndAsync());
-                if (reply is null)
+                using var reader = new StreamReader(context.Request.InputStream, Encoding.UTF8);
+                var body = JsonSerializer.Deserialize<JsonElement>(await reader.ReadToEndAsync());
+                var response = (await server.HandleAsync(new McpServerHandleRequest { Request = body }, handlers)).Response;
+                if (response is null)
                 {
                     context.Response.StatusCode = 204;
                 }
                 else
                 {
-                    var payload = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(reply));
+                    var payload = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(response));
                     context.Response.ContentType = "application/json";
                     await context.Response.OutputStream.WriteAsync(payload);
                 }
@@ -101,35 +113,41 @@ public static class Example04_McpTools
     public static async Task RunAsync()
     {
         Console.WriteLine("=== Example 04: Model Context Protocol (MCP) ===");
-        using var ish = new IshClient(NativeHelper.ResolveLibraryPath());
-        var server = BuildServer(ish);
-        var (listener, url) = ServeMcp(server);
+        using var client = await IshClient.OpenAsync(new ClientOptions());
+        var (server, serverHandlers) = BuildServer(client);
+        var (listener, url) = ServeMcp(server, serverHandlers);
         try
         {
-            using var mcp = new McpClient(ish, new McpTransportStartRequest { Url = url });
-            var descriptors = mcp.AgentTools();
+            using var mcp = await McpClient.CreateAsync(client, new McpTransportStartRequest { Url = url });
+            var tools = (await mcp.AgentToolsAsync(new McpTransportAgentToolsRequest())).Tools;
             Console.WriteLine("Remote MCP tools:");
-            foreach (var item in descriptors) Console.WriteLine($"- {item.Name}: {item.Description}");
-            var tools = Tool.FromDescriptors(descriptors);
+            foreach (var item in tools) Console.WriteLine($"- {item.Name}: {item.Description}");
 
-            Console.WriteLine($"Direct MCP call: {mcp.CallTool(new McpTransportCallToolRequest { Name = "lookup_stock_price", Arguments = new Dictionary<string, object?> { ["symbol"] = "AAPL" } })}");
+            var direct = await mcp.CallToolAsync(new McpTransportCallToolRequest
+            {
+                Name = "lookup_stock_price",
+                Arguments = new Dictionary<string, JsonElement> { ["symbol"] = JsonSerializer.SerializeToElement("AAPL") },
+            });
+            Console.WriteLine($"Direct MCP call: {direct.Text}");
 
-            var agent = new Agent(ish, new AgentRequest
+            var request = new AgentRunRequest
             {
                 AgentName = "stock_helper",
-                ModelProvider = Scripted(
-                    Calls(Call("call_1", "lookup_stock_price", new { symbol = "GOOG" })),
-                    Reply("The MCP tool returned the GOOG quote.")),
-                Instructions = "Use the supplied market tools to answer the user.",
-                Tools = tools,
-            });
-            var result = await agent.RunAsync("Look up GOOG.");
-            Console.WriteLine($"Agent response: {result.GetProperty("content").GetString()}");
+                SystemPrompt = "Use the supplied market tools to answer the user.",
+                UserPrompt = "Look up GOOG.",
+                Tools = Descriptors(tools),
+            };
+            var model = Scripted(
+                Calls(Call("lookup_stock_price", new { symbol = "GOOG" })),
+                Reply("The MCP tool returned the GOOG quote."));
+            var result = await client.AgentRunAsync(request, new AgentHandlers { Model = model });
+            Console.WriteLine($"Agent response: {result.Content}");
         }
         finally
         {
             listener.Stop();
             listener.Close();
+            server.Close();
         }
     }
 }

@@ -9,12 +9,12 @@ import (
 
 func run01Quickstart() error {
 	// 1. Define tools
-	getWeather := tool("get_weather", "Get current weather conditions for a city.",
+	getWeather := hostTool("get_weather", "Get current weather conditions for a city.",
 		map[string]any{"type": "object", "properties": map[string]any{"city": map[string]any{"type": "string"}}, "required": []string{"city"}},
 		func(args map[string]any) (any, error) {
 			return fmt.Sprintf("Weather in %v: 72°F, Clear skies", args["city"]), nil
 		})
-	calculateTripCost := tool("calculate_trip_cost", "Calculate total estimated trip cost.",
+	calculateTripCost := hostTool("calculate_trip_cost", "Calculate total estimated trip cost.",
 		map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -25,8 +25,8 @@ func run01Quickstart() error {
 			"required": []string{"days", "hotel_rate", "flight_cost"},
 		},
 		func(args map[string]any) (any, error) {
-			days, _ := args["days"].(float64)
-			total := days*args["hotel_rate"].(float64) + args["flight_cost"].(float64)
+			days := number(args["days"])
+			total := days*number(args["hotel_rate"]) + number(args["flight_cost"])
 			return fmt.Sprintf("Estimated trip cost for %d days: $%.2f", int(days), total), nil
 		})
 
@@ -39,25 +39,23 @@ func run01Quickstart() error {
 		reply("Tokyo is 72°F with clear skies. The 5-day trip is about $1650.00."),
 	)
 
-	client, err := ish.NewClient("")
+	client, err := ish.OpenIshClient(ish.ClientOptions{})
 	if err != nil {
 		return err
 	}
 	defer client.Close()
 
-	// 3. Create the Agent
-	agent := ish.NewAgent(client, ish.AgentRequest{
-		AgentName:     ptr("travel_concierge"),
-		ModelProvider: model,
-		Instructions:  ptr("You are a helpful travel planning assistant."),
-		Tools:         []ish.Tool{getWeather, calculateTripCost},
-	})
-
 	prompt := "I want to visit Tokyo for 5 days. Check the weather and calculate cost if hotel is $150/night and flight is $900."
 	fmt.Println("=== Example 01: Quickstart ===")
 	fmt.Println("Tools: get_weather, calculate_trip_cost")
 	fmt.Printf("User: %s\n", prompt)
-	result, err := agent.Run(context.Background(), prompt)
+	request := ish.AgentRunRequest{
+		AgentName:    ptr("travel_concierge"),
+		SystemPrompt: ptr("You are a helpful travel planning assistant."),
+		UserPrompt:   &prompt,
+	}
+	handlers := ish.AgentHandlers{Tools: []ish.HostTool{getWeather, calculateTripCost}, Model: model}
+	result, err := client.AgentRun(context.Background(), request, handlers)
 	if err != nil {
 		return err
 	}

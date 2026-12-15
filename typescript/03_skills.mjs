@@ -11,85 +11,104 @@
  */
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Agent, HostModelProvider, HostSubagent, IshClient, MemoryStore, SkillCatalog, tool } from "ish-harness";
-import { scriptedResponses } from "./helpers.mjs";
+import { IshClient, MemoryStore, ModelHandler, SkillCatalog, ToolHandler } from "ish-harness";
 
 async function main() {
   console.log("=== Example 03: Progressive Skills ===");
-  const ish = new IshClient();
-  const registry = new SkillCatalog(ish);
-  const memory = new MemoryStore(ish);
-  try {
-    // 1. Discover skills adhering to agentskills.io from disk
-    const skillsDir = resolve(dirname(fileURLToPath(import.meta.url)), "../python/skills");
-    registry.addSearchPath({ path: skillsDir });
-    const loaded = registry.list();
-    console.log(`1. Discovered ${loaded.length} skills:`);
-    for (const [name, description] of loaded) console.log(`   - ${name}: ${description}`);
+  const client = await IshClient.openAsync({});
 
-    // 2. Level 1 Progressive Disclosure: Render system prompt catalog
-    console.log("2. Level 1 catalog prompt:");
-    console.log(registry.getCatalogPrompt());
+  // 1. Discover skills adhering to agentskills.io from disk
+  const skillsDir = resolve(dirname(fileURLToPath(import.meta.url)), "../python/skills");
+  const registry = await SkillCatalog.createAsync(client, {});
+  await registry.addSearchPathAsync({ path: skillsDir });
 
-    // 3. Level 2 Progressive Disclosure: On-demand instruction inspection
-    const reviewDir = join(skillsDir, "code-review");
-    const reviewContent = registry.get({ name: "code-review" });
-    console.log("3. Level 2 instructions preview for code-review:");
-    console.log(reviewContent.slice(0, 160));
+  const loaded = (await registry.listAsync({})).skills;
+  console.log(`1. Discovered ${loaded.length} skills:`);
+  for (const [name, description] of loaded) console.log(`   - ${name}: ${description}`);
 
-    // 4. Level 3 Progressive Disclosure: References & Script Resources
-    const refs = registry.listFiles({ skillDir: reviewDir, subdir: "references" });
-    console.log(`4. Level 3 references for code-review: ${JSON.stringify(refs)}`);
-    const checklist = registry.readReference({ skillDir: reviewDir, skillName: "code-review", relativePath: refs[0] });
-    console.log(`   ${refs[0]} preview:`);
-    console.log(checklist.slice(0, 180));
-    const scripts = registry.listFiles({ skillDir: join(skillsDir, "data-analyst"), subdir: "scripts" });
-    console.log(`   Level 3 scripts for data-analyst: ${JSON.stringify(scripts)}`);
+  // 2. Level 1 Progressive Disclosure: Render system prompt catalog
+  console.log("2. Level 1 catalog prompt:");
+  console.log((await registry.getCatalogPromptAsync({})).prompt);
 
-    // 5. Compose the loaded skill with the shared Agent inputs
-    const runStaticAnalysis = tool(async ({ file_path }) => `Static analysis for ${file_path}: 0 warnings, syntax valid.`, {
+  // 3. Level 2 Progressive Disclosure: On-demand instruction inspection
+  const reviewDir = join(skillsDir, "code-review");
+  const reviewContent = (await registry.getAsync({ name: "code-review" })).content;
+  console.log("3. Level 2 instructions preview for code-review:");
+  console.log(reviewContent.slice(0, 160));
+
+  // 4. Level 3 Progressive Disclosure: References & Script Resources
+  const refs = (await registry.listFilesAsync({ skill_dir: reviewDir, subdir: "references" })).files;
+  console.log(`4. Level 3 references for code-review: ${JSON.stringify(refs)}`);
+  const checklist = (await registry.readReferenceAsync({
+    skill_dir: reviewDir,
+    skill_name: "code-review",
+    relative_path: refs[0],
+  })).content;
+  console.log(`   ${refs[0]} preview:`);
+  console.log(checklist.slice(0, 180));
+  const scripts = (await registry.listFilesAsync({ skill_dir: join(skillsDir, "data-analyst"), subdir: "scripts" })).files;
+  console.log(`   Level 3 scripts for data-analyst: ${JSON.stringify(scripts)}`);
+
+  // 5. Compose the loaded skill with a host tool, a host subagent and scoped memory
+  const runStaticAnalysis = async (name, { file_path }) => `Static analysis for ${file_path}: 0 warnings, syntax valid.`;
+  const securityAudit = async () => "Security audit pass: No injection or buffer vulnerabilities detected.";
+
+  const staticAnalysis = {
+    descriptor: {
       name: "run_static_analysis",
       description: "Run AST analysis on source code.",
       parameters: { type: "object", properties: { file_path: { type: "string" } }, required: ["file_path"] },
-    });
-    const secAnalyst = new HostSubagent({
+    },
+    handler: ToolHandler.asynchronous(runStaticAnalysis),
+  };
+  const secAnalyst = {
+    descriptor: {
       name: "security_analyst",
       description: "Autonomous subagent for deep security analysis.",
-      execute: async () => "Security audit pass: No injection or buffer vulnerabilities detected.",
-    });
+    },
+    handler: ToolHandler.asynchronous(securityAudit),
+  };
 
-    // MemoryStore remains a direct Rust-backed API. Attach its Rust-generated
-    // prompt and tools explicitly through the common Agent fields.
-    memory.store({ key: "review_policy", content: "All pull requests must verify security invariants." });
-    const activeReview = registry.activate({ name: "code-review" });
-    const instructions = [activeReview.content, memory.getSystemPromptBlock()].filter(Boolean).join("\n\n");
+  // MemoryStore is a Rust-backed handle: its prompt block and tool descriptors go into the request.
+  const memory = await MemoryStore.createAsync(client, {});
+  await memory.storeAsync({ key: "review_policy", content: "All pull requests must verify security invariants." });
+  const activeReview = await registry.activateAsync({ name: "code-review" });
+  const memoryPrompt = (await memory.getSystemPromptBlockAsync({})).prompt_block;
+  const instructions = [activeReview.content, memoryPrompt].filter(Boolean).join("\n\n");
+  const memoryTools = (await memory.agentToolsAsync({})).tools;
 
-    const agent = new Agent(ish, {
-      agent_name: "lead_reviewer",
-      model_provider: new HostModelProvider(scriptedResponses(
-        {
-          tool_calls: [
-            { id: "call_1", name: "run_static_analysis", arguments: { file_path: "src/main.py" } },
-            { id: "call_2", name: "task", arguments: { subagent_name: "security_analyst", prompt: "Audit src/main.py" } },
-          ],
-        },
-        { content: "Review complete: static analysis is clean and the security audit found no issues." },
-      )),
-      tools: [runStaticAnalysis, ...memory.agentTools()],
-      subagents: [secAnalyst],
-      instructions,
-    });
+  const replies = [
+    {
+      tool_calls: [
+        { name: "run_static_analysis", arguments: { file_path: "src/main.py" } },
+        { name: "task", arguments: { subagent_name: "security_analyst", prompt: "Audit src/main.py" } },
+      ],
+    },
+    { content: "Review complete: static analysis is clean and the security audit found no issues." },
+  ];
 
-    console.log("5. Agent lead_reviewer composes the skill, a host tool, a host subagent and scoped memory");
-    const result = await agent.runAsync("Review src/main.py using the code-review skill.");
-    console.log(`   Assistant: ${result.content}`);
-    console.log(`   Tool calls: ${result.tool_calls_count}`);
-    console.log(`   Memory lookup result: ${memory.get({ key: "review_policy" })}`);
-  } finally {
-    memory.close();
-    registry.close();
-    ish.close();
-  }
+  const request = {
+    agent_name: "lead_reviewer",
+    system_prompt: instructions,
+    user_prompt: "Review src/main.py using the code-review skill.",
+    tools: memoryTools,
+  };
+  const handlers = {
+    tools: [staticAnalysis],
+    hostSubagents: [secAnalyst],
+    model: ModelHandler.asynchronous(async () => replies.shift()),
+  };
+
+  console.log("5. Agent lead_reviewer composes the skill, a host tool, a host subagent and scoped memory");
+  const result = await client.agentRunAsync(request, handlers);
+  console.log(`   Assistant: ${result.content}`);
+  console.log(`   Tool calls: ${result.tool_calls_count}`);
+  const recalled = (await memory.getAsync({ key: "review_policy" })).value;
+  console.log(`   Memory lookup result: ${recalled}`);
+
+  await memory.closeAsync();
+  await registry.closeAsync();
+  await client.closeAsync();
 }
 
 main().catch((error) => {
