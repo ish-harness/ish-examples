@@ -14,7 +14,6 @@ from tempfile import TemporaryDirectory
 from ish import (
     AgentHandlers,
     AgentRunRequest,
-    AgentRunRequestApprovedActionsItem,
     ApprovalRequiredError,
     ClientOptions,
     HostTool,
@@ -66,7 +65,7 @@ TOOLS = [
     ),
 ]
 
-RESTART_CALL = ToolCall(name="restart_cluster", arguments={"cluster_name": "production-db"})
+RESTART_CALL = ToolCall(id="call_1", name="restart_cluster", arguments={"cluster_name": "production-db"})
 
 
 async def demo_approval(client: IshClient, persistence: PersistenceStore):
@@ -94,6 +93,7 @@ async def demo_approval(client: IshClient, persistence: PersistenceStore):
     print(f"User: {prompt}")
 
     saved_snapshot_id = None
+    saved_action = None
 
     try:
         # Execution will pause at restart_cluster because requires_approval=True
@@ -101,20 +101,23 @@ async def demo_approval(client: IshClient, persistence: PersistenceStore):
         print(f"Agent answered without approval: {res.content}")
     except ApprovalRequiredError as gate:
         details = gate.typed_details()
+        assert details is not None and details.snapshot_id is not None and details.action is not None
         saved_snapshot_id = details.snapshot_id
+        saved_action = details.action
         print("1. Approval gate triggered")
         print(f"   Reason: {details.reason}")
         print(f"   Snapshot saved: {str(details.snapshot_id.startswith('snap_')).lower()}")
-        print(f"   Action: {details.action['name']}")
-        print(f"   Arguments: {json.dumps(details.action['arguments'], sort_keys=True, separators=(',', ':'))}")
+        print(f"   Action: {details.action.name}")
+        print(f"   Arguments: {json.dumps(details.action.arguments, sort_keys=True, separators=(',', ':'))}")
         print(f"   Tool executions so far: {len(executions)}")
 
     # 2. Inspect persisted snapshot in SQLite WAL
     if saved_snapshot_id:
         print("2. Inspecting the persisted snapshot")
         snap = await persistence.get_snapshot_async(PersistenceSnapshotGetRequest(snapshot_id=saved_snapshot_id))
-        print(f"   Trace recorded: {str(bool(snap.payload['trace_id'])).lower()}")
-        print(f"   Status: {snap.payload['status']}")
+        payload = snap.payload or {}
+        print(f"   Trace recorded: {str(bool(payload['trace_id'])).lower()}")
+        print(f"   Status: {payload['status']}")
         print(f"   Revision: {snap.revision}")
 
         # 3. Re-run with the exact action a human approved
@@ -124,8 +127,7 @@ async def demo_approval(client: IshClient, persistence: PersistenceStore):
             system_prompt=request.system_prompt,
             user_prompt=prompt,
             persistence_handle=persistence.handle_id(),
-            approved_actions=[AgentRunRequestApprovedActionsItem(
-                name=RESTART_CALL.name, arguments=RESTART_CALL.arguments)],
+            approved_actions=[saved_action] if saved_action else None,
         )
         res = await client.agent_run_async(approved, handlers)
         print(f"   Final Assistant Response: {res.content}")

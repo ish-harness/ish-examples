@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,7 +26,7 @@ func jsonList(items []string) string {
 
 func run03Skills() error {
 	fmt.Println("=== Example 03: Progressive Skills ===")
-	client, err := ish.OpenIshClient(ish.ClientOptions{})
+	client, err := ish.NewIshClient(ish.ClientOptions{})
 	if err != nil {
 		return err
 	}
@@ -38,7 +37,7 @@ func run03Skills() error {
 	if skillsDir == "" {
 		return errors.New("python/skills directory not found")
 	}
-	registry, err := ish.CreateSkillCatalog(client, ish.SkillsCreateRequest{})
+	registry, err := ish.SkillCatalog{}.Create(client, ish.SkillsCreateRequest{})
 	if err != nil {
 		return err
 	}
@@ -61,7 +60,7 @@ func run03Skills() error {
 	if err != nil {
 		return err
 	}
-	fmt.Println(catalog.Prompt)
+	fmt.Println(val(catalog.Prompt))
 
 	// 3. Level 2 Progressive Disclosure: On-demand instruction inspection
 	reviewDir := filepath.Join(skillsDir, "code-review")
@@ -70,7 +69,7 @@ func run03Skills() error {
 		return err
 	}
 	fmt.Println("3. Level 2 instructions preview for code-review:")
-	fmt.Println(preview(*review.Content, 160))
+	fmt.Println(preview(val(review.Content), 160))
 
 	// 4. Level 3 Progressive Disclosure: References & Script Resources
 	refs, err := registry.ListFiles(ish.SkillsListFilesRequest{SkillDir: &reviewDir, Subdir: ptr("references")})
@@ -82,7 +81,7 @@ func run03Skills() error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("   %s preview:\n%s\n", refs.Files[0], preview(checklist.Content, 180))
+	fmt.Printf("   %s preview:\n%s\n", refs.Files[0], preview(val(checklist.Content), 180))
 	scripts, err := registry.ListFiles(ish.SkillsListFilesRequest{SkillDir: ptr(filepath.Join(skillsDir, "data-analyst")), Subdir: ptr("scripts")})
 	if err != nil {
 		return err
@@ -95,15 +94,16 @@ func run03Skills() error {
 		func(args map[string]any) (any, error) {
 			return fmt.Sprintf("Static analysis for %v: 0 warnings, syntax valid.", args["file_path"]), nil
 		})
+	secHandler := ish.ToolHandler{}.Blocking(func(_ string, _ any, _ *ish.Cancellation) (any, error) {
+		return "Security audit pass: No injection or buffer vulnerabilities detected.", nil
+	})
 	secAnalyst := ish.HostSubagent{
-		Descriptor: ish.HostSubagentDescriptor{Name: ptr("security_analyst"), Description: ptr("Autonomous subagent for deep security analysis.")},
-		Handler: ish.BlockingToolHandler(func(_ context.Context, _ string, _ any) (any, error) {
-			return "Security audit pass: No injection or buffer vulnerabilities detected.", nil
-		}),
+		Descriptor: &ish.HostSubagentDescriptor{Name: ptr("security_analyst"), Description: ptr("Autonomous subagent for deep security analysis.")},
+		Handler:    &secHandler,
 	}
 
 	// MemoryStore is a Rust-backed handle: its prompt block and tool descriptors go into the request.
-	memory, err := ish.CreateMemoryStore(client, ish.MemoryCreateRequest{})
+	memory, err := ish.MemoryStore{}.Create(client, ish.MemoryCreateRequest{})
 	if err != nil {
 		return err
 	}
@@ -120,7 +120,7 @@ func run03Skills() error {
 		return err
 	}
 	var parts []string
-	for _, part := range []string{activeReview.Content, memoryPrompt.PromptBlock} {
+	for _, part := range []string{val(activeReview.Content), val(memoryPrompt.PromptBlock)} {
 		if part != "" {
 			parts = append(parts, part)
 		}
@@ -129,10 +129,7 @@ func run03Skills() error {
 	if err != nil {
 		return err
 	}
-	tools, err := convert[[]ish.ToolDescriptor](memoryTools.Tools)
-	if err != nil {
-		return err
-	}
+	tools := memoryTools.Tools
 
 	request := ish.AgentRunRequest{
 		AgentName:    ptr("lead_reviewer"),
@@ -153,12 +150,12 @@ func run03Skills() error {
 	}
 
 	fmt.Println("5. Agent lead_reviewer composes the skill, a host tool, a host subagent and scoped memory")
-	result, err := client.AgentRun(context.Background(), request, handlers)
+	result, err := client.AgentRun(request, handlers, nil)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("   Assistant: %s\n", result.Content)
-	fmt.Printf("   Tool calls: %d\n", result.ToolCallsCount)
+	fmt.Printf("   Assistant: %s\n", val(result.Content))
+	fmt.Printf("   Tool calls: %d\n", val(result.ToolCallsCount))
 	recalled, err := memory.Get(ish.MemoryGetRequest{Key: ptr("review_policy")})
 	if err != nil {
 		return err

@@ -68,8 +68,9 @@ async function demoScopedMemory(client) {
     model: scripted(
       {
         tool_calls: [
-          { name: "recall_memory", arguments: { query: "preferred_format", scope: "user" } },
+          { id: "call_1", name: "recall_memory", arguments: { query: "preferred_format", scope: "user" } },
           {
+            id: "call_2",
             name: "persist_memory",
             arguments: { key: "last_question", content: "Asked for the preferred output format", scope: "thread" },
           },

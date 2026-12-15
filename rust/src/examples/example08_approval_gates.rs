@@ -10,11 +10,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use ish_harness::{
-    AgentHandlers, AgentRunRequest, AgentRunRequestApprovedActionsItem, ApprovalRequiredError,
-    ClientOptions, HostTool, IshClient, Json, PersistenceCreateRequest,
-    PersistenceSnapshotGetRequest, PersistenceStore, ToolHandler,
+    AgentHandlers, AgentRunRequest, ApprovalRequiredError, ClientOptions, HostTool, IshClient,
+    PersistenceCreateRequest, PersistenceSnapshotGetRequest, PersistenceStore, ToolHandler,
 };
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::helpers::{call, calls, canonical, descriptor, host_tool, reply, scripted};
 
@@ -41,20 +40,26 @@ fn demo_approval(client: &IshClient, persistence: &PersistenceStore) -> Result<(
     );
     restart.requires_approval = Some(true);
     let restart_cluster = HostTool {
-        descriptor: restart,
-        handler: ToolHandler::blocking(move |_name, arguments, _cancel| {
+        descriptor: Some(restart),
+        handler: Some(ToolHandler::blocking(move |_name, arguments, _cancel| {
             counter.fetch_add(1, Ordering::SeqCst);
-            Ok(Json::String(format!(
+            Ok(Value::String(format!(
                 "Simulated restart of '{}' with force={}.",
                 arguments["cluster_name"].as_str().unwrap_or(""),
                 arguments["force"].as_bool().unwrap_or(false)
             )))
-        }),
+        })),
     };
 
     // Scripted host model so the example runs offline. The approved re-run asks
     // for the same tool call again, then answers once the tool has run.
-    let restart_call = || call("restart_cluster", json!({"cluster_name": "production-db"}));
+    let restart_call = || {
+        call(
+            "call_1",
+            "restart_cluster",
+            json!({"cluster_name": "production-db"}),
+        )
+    };
     let handlers = AgentHandlers {
         tools: vec![list_services, restart_cluster],
         model: Some(scripted(vec![
@@ -80,25 +85,33 @@ fn demo_approval(client: &IshClient, persistence: &PersistenceStore) -> Result<(
     println!("User: {prompt}");
 
     let mut saved_snapshot_id = None;
+    let mut saved_action = None;
 
     // Execution will pause at restart_cluster because requires_approval=true
     match client.agent_run(request, handlers.clone(), None) {
-        Ok(res) => println!("Agent answered without approval: {}", res.content),
+        Ok(res) => println!(
+            "Agent answered without approval: {}",
+            res.content.unwrap_or_default()
+        ),
         Err(error) => {
             let gate = ApprovalRequiredError::try_from(error)?;
-            let details = gate.typed_details();
+            let details = gate.typed_details()?.unwrap_or_default();
             let snapshot_id = details.snapshot_id.unwrap_or_default();
             let action = details.action.unwrap_or_default();
             println!("1. Approval gate triggered");
             println!("   Reason: {}", details.reason.unwrap_or_default());
             println!("   Snapshot saved: {}", snapshot_id.starts_with("snap_"));
-            println!("   Action: {}", action["name"].as_str().unwrap_or(""));
-            println!("   Arguments: {}", canonical(&action["arguments"]));
+            println!("   Action: {}", action.name.as_deref().unwrap_or(""));
+            println!(
+                "   Arguments: {}",
+                canonical(&action.arguments.clone().unwrap_or_default())
+            );
             println!(
                 "   Tool executions so far: {}",
                 executions.load(Ordering::SeqCst)
             );
             saved_snapshot_id = Some(snapshot_id);
+            saved_action = Some(action);
         }
     }
 
@@ -112,7 +125,7 @@ fn demo_approval(client: &IshClient, persistence: &PersistenceStore) -> Result<(
         let payload = snap.payload.unwrap_or_default();
         let trace_recorded = payload
             .get("trace_id")
-            .and_then(Json::as_str)
+            .and_then(Value::as_str)
             .is_some_and(|id| !id.is_empty());
         println!("   Trace recorded: {trace_recorded}");
         println!("   Status: {}", payload["status"].as_str().unwrap_or(""));
@@ -125,15 +138,14 @@ fn demo_approval(client: &IshClient, persistence: &PersistenceStore) -> Result<(
             system_prompt: Some(system_prompt.into()),
             user_prompt: Some(prompt.into()),
             persistence_handle: Some(persistence_handle),
-            approved_actions: Some(vec![AgentRunRequestApprovedActionsItem {
-                name: Some("restart_cluster".into()),
-                arguments: Some([("cluster_name".to_string(), json!("production-db"))].into()),
-                ..Default::default()
-            }]),
+            approved_actions: Some(saved_action.into_iter().collect()),
             ..Default::default()
         };
         let res = client.agent_run(approved, handlers, None)?;
-        println!("   Final Assistant Response: {}", res.content);
+        println!(
+            "   Final Assistant Response: {}",
+            res.content.unwrap_or_default()
+        );
         println!("   Tool executions: {}", executions.load(Ordering::SeqCst));
     }
     Ok(())

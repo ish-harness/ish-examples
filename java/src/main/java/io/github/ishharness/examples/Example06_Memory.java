@@ -58,22 +58,21 @@ public final class Example06_Memory {
             // 2. Retrieve memories by key
             System.out.println("2. Direct memory recall by key:");
             for (String key : List.of("user_name", "preferred_format")) {
-                String value = store.get(new MemoryGetRequest().withKey(key).withScope("user")).value().orElse("");
+                String value = store.get(new MemoryGetRequest().withKey(key).withScope("user")).getValue();
                 System.out.println("   user:" + key + " -> '" + value + "'");
             }
 
             // 3. Substring search across all scopes
             System.out.println("3. Substring search across all scopes:");
-            for (var r : store.search(new MemorySearchRequest().withQuery("cluster")).results()) {
-                System.out.println("   Found [" + r.scope().toUpperCase(Locale.ROOT) + "] " + r.key() + " = " + r.content());
+            for (var r : store.search(new MemorySearchRequest().withQuery("cluster")).getResults()) {
+                System.out.println("   Found [" + r.getScope().toUpperCase(Locale.ROOT) + "] " + r.getKey() + " = " + r.getContent());
             }
 
             // 4. Integrate memory through the request fields; a scripted model uses the memory tools
             System.out.println("4. Attaching Rust-generated memory instructions and tools explicitly:");
-            List<ToolDescriptor> tools = store.agentTools(new MemoryAgentToolsRequest()).tools().stream()
-                .map(Helpers::descriptor).toList();
-            System.out.println("   Agent tools: " + tools.stream().map(item -> item.name().orElse("")).collect(Collectors.joining(", ")));
-            String promptBlock = store.getSystemPromptBlock(new MemoryPromptRequest()).promptBlock();
+            List<ToolDescriptor> tools = store.agentTools(new MemoryAgentToolsRequest()).getTools();
+            System.out.println("   Agent tools: " + tools.stream().map(item -> item.getName()).collect(Collectors.joining(", ")));
+            String promptBlock = store.getSystemPromptBlock(new MemoryPromptRequest()).getPromptBlock();
             String prompt = "What is my preferred output format?";
             AgentRunRequest request = new AgentRunRequest()
                 .withAgentName("memory_assistant")
@@ -84,14 +83,14 @@ public final class Example06_Memory {
                 .withTools(tools);
             AgentHandlers handlers = new AgentHandlers().withModel(scripted(
                 calls(
-                    call("recall_memory", Map.of("query", "preferred_format", "scope", "user")),
-                    call("persist_memory", Map.of("key", "last_question", "content", "Asked for the preferred output format", "scope", "thread"))),
+                    call("call_1", "recall_memory", Map.of("query", "preferred_format", "scope", "user")),
+                    call("call_2", "persist_memory", Map.of("key", "last_question", "content", "Asked for the preferred output format", "scope", "thread"))),
                 reply("Your preferred output format is bullet points with LaTeX math.")));
             System.out.println("   User: " + prompt);
             var result = client.agentRun(request, handlers, null);
-            System.out.println("   Assistant: " + result.content());
-            System.out.println("   Tool calls: " + result.toolCallsCount());
-            String persisted = store.get(new MemoryGetRequest().withKey("last_question").withScope("thread")).value().orElse("");
+            System.out.println("   Assistant: " + result.getContent());
+            System.out.println("   Tool calls: " + result.getToolCallsCount());
+            String persisted = store.get(new MemoryGetRequest().withKey("last_question").withScope("thread")).getValue();
             System.out.println("   Memory persisted by the agent: " + persisted);
         }
     }
@@ -107,7 +106,7 @@ public final class Example06_Memory {
 
         try (AgentsMdMemory repoMem = AgentsMdMemory.create(client, new AgentsMdCreateRequest().withPath(demoAgentsFile.toString()))) {
             System.out.println("1. Initial Loaded AGENTS.md:");
-            System.out.println(repoMem.load(new AgentsMdLoadRequest()).content());
+            System.out.println(repoMem.load(new AgentsMdLoadRequest()).getContent());
 
             // Record newly learned pitfall
             System.out.println("2. Recording new pitfall observed during execution...");
@@ -116,7 +115,7 @@ public final class Example06_Memory {
                 .withContext("Worker pool race condition"));
 
             System.out.println("3. Updated AGENTS.md with Pitfalls Section:");
-            System.out.println(repoMem.load(new AgentsMdLoadRequest()).content());
+            System.out.println(repoMem.load(new AgentsMdLoadRequest()).getContent());
         }
     }
 

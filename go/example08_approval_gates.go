@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -13,7 +12,7 @@ import (
 )
 
 func run08ApprovalGates() error {
-	client, err := ish.OpenIshClient(ish.ClientOptions{})
+	client, err := ish.NewIshClient(ish.ClientOptions{})
 	if err != nil {
 		return err
 	}
@@ -23,7 +22,7 @@ func run08ApprovalGates() error {
 		return err
 	}
 	defer os.RemoveAll(directory)
-	persistence, err := ish.CreatePersistenceStore(client, ish.PersistenceCreateRequest{Path: ptr(filepath.Join(directory, "approval.db"))})
+	persistence, err := ish.PersistenceStore{}.Create(client, ish.PersistenceCreateRequest{Path: ptr(filepath.Join(directory, "approval.db"))})
 	if err != nil {
 		return err
 	}
@@ -82,23 +81,25 @@ func demoApproval(client ish.IshClient, persistence *ish.PersistenceStore) error
 	fmt.Printf("User: %s\n", prompt)
 
 	savedSnapshotID := ""
+	var savedAction *ish.ToolInvocation
 	// Execution will pause at restart_cluster because requires_approval=true
-	res, err := client.AgentRun(context.Background(), request, handlers)
+	res, err := client.AgentRun(request, handlers, nil)
 	var gate *ish.ApprovalRequiredError
 	switch {
 	case errors.As(err, &gate):
 		details := gate.TypedDetails()
 		savedSnapshotID = *details.SnapshotId
+		savedAction = details.Action
 		fmt.Println("1. Approval gate triggered")
-		fmt.Printf("   Reason: %s\n", *details.Reason)
+		fmt.Printf("   Reason: %s\n", val(details.Reason))
 		fmt.Printf("   Snapshot saved: %t\n", strings.HasPrefix(*details.SnapshotId, "snap_"))
-		fmt.Printf("   Action: %v\n", details.Action["name"])
-		fmt.Printf("   Arguments: %s\n", canonical(details.Action["arguments"]))
+		fmt.Printf("   Action: %v\n", val(details.Action.Name))
+		fmt.Printf("   Arguments: %s\n", canonical(details.Action.Arguments))
 		fmt.Printf("   Tool executions so far: %d\n", len(executions))
 	case err != nil:
 		return err
 	default:
-		fmt.Printf("Agent answered without approval: %s\n", res.Content)
+		fmt.Printf("Agent answered without approval: %s\n", val(res.Content))
 	}
 
 	// 2. Inspect persisted snapshot in SQLite WAL
@@ -108,7 +109,7 @@ func demoApproval(client ish.IshClient, persistence *ish.PersistenceStore) error
 		if err != nil {
 			return err
 		}
-		payload := *snap.Payload
+		payload, _ := snap.Payload.(map[string]any)
 		fmt.Printf("   Trace recorded: %t\n", payload["trace_id"] != nil && payload["trace_id"] != "")
 		fmt.Printf("   Status: %v\n", payload["status"])
 		fmt.Printf("   Revision: %d\n", *snap.Revision)
@@ -120,15 +121,13 @@ func demoApproval(client ish.IshClient, persistence *ish.PersistenceStore) error
 			SystemPrompt:      &systemPrompt,
 			UserPrompt:        &prompt,
 			PersistenceHandle: &handle,
-			ApprovedActions: []ish.AgentRunRequestApprovedActionsItem{{
-				Name: restartCall.Name, Arguments: restartCall.Arguments.(map[string]any),
-			}},
+			ApprovedActions:   []ish.ToolInvocation{*savedAction},
 		}
-		res, err := client.AgentRun(context.Background(), approved, handlers)
+		res, err := client.AgentRun(approved, handlers, nil)
 		if err != nil {
 			return err
 		}
-		fmt.Printf("   Final Assistant Response: %s\n", res.Content)
+		fmt.Printf("   Final Assistant Response: %s\n", val(res.Content))
 		fmt.Printf("   Tool executions: %d\n", len(executions))
 	}
 	return nil

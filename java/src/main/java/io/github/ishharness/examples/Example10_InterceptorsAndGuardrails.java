@@ -5,9 +5,9 @@ import static io.github.ishharness.examples.Helpers.*;
 import com.fasterxml.jackson.databind.node.NullNode;
 import io.github.ishharness.AgentHandlers;
 import io.github.ishharness.AgentRunRequest;
-import io.github.ishharness.AgentRunRequestGuardrails;
-import io.github.ishharness.AgentRunRequestGuardrailsToolInputItem;
-import io.github.ishharness.AgentRunRequestGuardrailsToolOutputItem;
+import io.github.ishharness.GuardrailSet;
+import io.github.ishharness.GuardrailRules;
+import io.github.ishharness.GuardrailRules;
 import io.github.ishharness.ClientOptions;
 import io.github.ishharness.GuardrailViolationException;
 import io.github.ishharness.HostTool;
@@ -31,28 +31,17 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * Rust-backed MetricsInterceptor so Rust records the metrics itself.
  */
 public final class Example10_InterceptorsAndGuardrails {
-    private static final HostTool SEARCH_KNOWLEDGE = new HostTool(
-        new ToolDescriptor()
-            .withName("search_knowledge")
-            .withDescription("Find a short factual answer.")
-            .withParameters(object("""
-                {"type": "object", "properties": {"topic": {"type": "string"}}, "required": ["topic"]}""")),
-        ToolHandler.blocking((name, arguments, cancel) ->
+    private static final HostTool SEARCH_KNOWLEDGE = new HostTool()
+        .withDescriptor(descriptor("search_knowledge", "Find a short factual answer.", """
+                {"type": "object", "properties": {"topic": {"type": "string"}}, "required": ["topic"]}"""))
+        .withHandler(ToolHandler.blocking((name, arguments, cancel) ->
             text("Knowledge on " + arguments.get("topic").asText() + ": quantum computing uses qubits.")));
 
-    private static final HostTool READ_VAULT = new HostTool(
-        new ToolDescriptor()
-            .withName("read_vault")
-            .withDescription("Read an entry from the vault.")
-            .withParameters(object("""
-                {"type": "object", "properties": {"entry": {"type": "string"}}, "required": ["entry"]}""")),
-        ToolHandler.blocking((name, arguments, cancel) ->
+    private static final HostTool READ_VAULT = new HostTool()
+        .withDescriptor(descriptor("read_vault", "Read an entry from the vault.", """
+                {"type": "object", "properties": {"entry": {"type": "string"}}, "required": ["entry"]}"""))
+        .withHandler(ToolHandler.blocking((name, arguments, cancel) ->
             text("Vault entry " + arguments.get("entry").asText() + ": restricted launch codes.")));
-
-    /** The Rust policy message; each SDK words the wrapper differently, so only the shared part is printed. */
-    private static String violation(GuardrailViolationException error) {
-        return error.getMessage().split("Content Policy Violation:", 2)[1].strip();
-    }
 
     public static void main(String[] args) throws Exception {
         System.out.println("=== Example 10: Guardrails, Metrics & Lifecycle Callbacks ===");
@@ -60,59 +49,59 @@ public final class Example10_InterceptorsAndGuardrails {
              MetricsInterceptor metrics = MetricsInterceptor.create(client, new MetricsCreateRequest())) {
             List<String> events = new CopyOnWriteArrayList<>();
 
-            var observer = metrics.observer(new MetricsObserverRequest()).observer();
+            var observer = metrics.observer(new MetricsObserverRequest()).getObserver();
             AgentRunRequest request = new AgentRunRequest()
                 .withAgentName("secure_assistant")
                 .withSystemPrompt("Answer briefly using the supplied knowledge tool.")
                 .withUserPrompt("Explain quantum computing.")
                 .withLifecycleObservers(List.of(observer))
-                .withGuardrails(new AgentRunRequestGuardrails()
-                    .withToolInput(List.of(new AgentRunRequestGuardrailsToolInputItem()
+                .withGuardrails(new GuardrailSet()
+                    .withToolInput(List.of(new GuardrailRules()
                         .withBlockedKeywords(List.of("secret_key", "social security"))))
-                    .withToolOutput(List.of(new AgentRunRequestGuardrailsToolOutputItem()
+                    .withToolOutput(List.of(new GuardrailRules()
                         .withBlockedKeywords(List.of("restricted")))));
             AgentHandlers handlers = new AgentHandlers()
                 .withTools(List.of(SEARCH_KNOWLEDGE))
                 .withLifecycle(LifecycleHandler.blocking((lifecycle, cancel) -> {
-                    events.add(lifecycle.event().orElseThrow().value());
+                    events.add(lifecycle.getEvent().value());
                     return NullNode.instance;
                 }))
                 .withModel(scripted(
-                    calls(call("search_knowledge", Map.of("topic", "quantum computing"))),
+                    calls(call("call_1", "search_knowledge", Map.of("topic", "quantum computing"))),
                     reply("Quantum computing uses qubits.")));
             var result = client.agentRun(request, handlers, null);
             System.out.println("1. Run with guardrails, a lifecycle callback and the Rust metrics observer");
-            System.out.println("   Assistant: " + result.content());
+            System.out.println("   Assistant: " + result.getContent());
             System.out.println("   Lifecycle events: " + String.join(", ", events));
             var snapshot = metrics.snapshot(new MetricsSnapshotRequest());
-            System.out.println("   Rust metrics: " + canonical(Map.of("calls", snapshot.calls(), "errors", snapshot.errors())));
+            System.out.println("   Rust metrics: " + canonical(Map.of("calls", snapshot.getCalls(), "errors", snapshot.getErrors())));
 
             AgentRunRequest blockedInput = new AgentRunRequest()
                 .withAgentName("guardrail_input_check")
                 .withUserPrompt("Search for the supplied topic.")
-                .withGuardrails(new AgentRunRequestGuardrails()
-                    .withToolInput(List.of(new AgentRunRequestGuardrailsToolInputItem().withBlockedKeywords(List.of("secret_key")))));
+                .withGuardrails(new GuardrailSet()
+                    .withToolInput(List.of(new GuardrailRules().withBlockedKeywords(List.of("secret_key")))));
             try {
                 client.agentRun(blockedInput, new AgentHandlers()
                     .withTools(List.of(SEARCH_KNOWLEDGE))
-                    .withModel(scripted(calls(call("search_knowledge", Map.of("topic", "secret_key"))))), null);
+                    .withModel(scripted(calls(call("call_2", "search_knowledge", Map.of("topic", "secret_key"))))), null);
                 System.out.println("2. NOT BLOCKED");
             } catch (GuardrailViolationException error) {
-                System.out.println("2. Rust guardrail rejected the tool input: " + violation(error));
+                System.out.println("2. Rust guardrail rejected the tool input: " + error.getMessage());
             }
 
             AgentRunRequest blockedOutput = new AgentRunRequest()
                 .withAgentName("guardrail_output_check")
                 .withUserPrompt("Read the vault entry.")
-                .withGuardrails(new AgentRunRequestGuardrails()
-                    .withToolOutput(List.of(new AgentRunRequestGuardrailsToolOutputItem().withBlockedKeywords(List.of("restricted")))));
+                .withGuardrails(new GuardrailSet()
+                    .withToolOutput(List.of(new GuardrailRules().withBlockedKeywords(List.of("restricted")))));
             try {
                 client.agentRun(blockedOutput, new AgentHandlers()
                     .withTools(List.of(READ_VAULT))
-                    .withModel(scripted(calls(call("read_vault", Map.of("entry", "alpha"))))), null);
+                    .withModel(scripted(calls(call("call_3", "read_vault", Map.of("entry", "alpha"))))), null);
                 System.out.println("3. NOT BLOCKED");
             } catch (GuardrailViolationException error) {
-                System.out.println("3. Rust guardrail rejected the tool output: " + violation(error));
+                System.out.println("3. Rust guardrail rejected the tool output: " + error.getMessage());
             }
         }
     }

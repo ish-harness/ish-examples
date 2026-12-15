@@ -1,12 +1,11 @@
 //! Small helpers shared by the examples: a host tool built from a closure, a scripted host model and
 //! canonical JSON output.
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::sync::Mutex;
 
 use ish_harness::{
-    Error, HostTool, Json, ModelHandler, ModelResponse, ToolCall, ToolDescriptor, ToolHandler,
+    Error, HostTool, ModelHandler, ModelResponse, ToolCall, ToolDescriptor, ToolHandler,
 };
-use serde::Serialize;
 use serde_json::{json, Value};
 
 /// A host tool: the descriptor Rust shows the model and the blocking handler that runs it.
@@ -17,30 +16,21 @@ pub fn host_tool(
     run: impl Fn(Value) -> String + Send + Sync + 'static,
 ) -> HostTool {
     HostTool {
-        descriptor: descriptor(name, description, parameters),
-        handler: ToolHandler::blocking(move |_name, arguments, _cancel| {
-            Ok(Json::String(run(arguments)))
-        }),
+        descriptor: Some(descriptor(name, description, parameters)),
+        handler: Some(ToolHandler::blocking(move |_name, arguments, _cancel| {
+            Ok(Value::String(run(arguments)))
+        })),
     }
 }
 
 /// A tool descriptor with the JSON-schema parameters of the tool.
 pub fn descriptor(name: &str, description: &str, parameters: Value) -> ToolDescriptor {
-    let parameters: BTreeMap<String, Json> = serde_json::from_value(parameters).unwrap_or_default();
     ToolDescriptor {
         name: Some(name.into()),
         description: Some(description.into()),
         parameters: Some(parameters),
         ..Default::default()
     }
-}
-
-/// The tool descriptors Rust returned (memory, sandbox or MCP tools) as the descriptors of an agent request.
-pub fn descriptors<T: Serialize>(tools: &[T]) -> Result<Vec<ToolDescriptor>, serde_json::Error> {
-    tools
-        .iter()
-        .map(|tool| serde_json::from_value(serde_json::to_value(tool)?))
-        .collect()
 }
 
 /// A scripted host model: each call to the model returns the next reply.
@@ -72,11 +62,11 @@ pub fn reply(content: &str) -> ModelResponse {
 }
 
 /// One tool call of a model reply.
-pub fn call(name: &str, arguments: Value) -> ToolCall {
+pub fn call(id: &str, name: &str, arguments: Value) -> ToolCall {
     ToolCall {
+        id: Some(id.into()),
         name: Some(name.into()),
         arguments: Some(arguments),
-        ..Default::default()
     }
 }
 

@@ -8,12 +8,11 @@ use std::error::Error;
 use std::sync::{Arc, Mutex};
 
 use ish_harness::{
-    AgentHandlers, AgentRunRequest, AgentRunRequestGuardrails,
-    AgentRunRequestGuardrailsToolInputItem, AgentRunRequestGuardrailsToolOutputItem, ClientOptions,
-    GuardrailViolationError, HostTool, IshClient, Json, LifecycleHandler, MetricsCreateRequest,
+    AgentHandlers, AgentRunRequest, ClientOptions, GuardrailRules, GuardrailSet,
+    GuardrailViolationError, HostTool, IshClient, LifecycleHandler, MetricsCreateRequest,
     MetricsInterceptor, MetricsObserverRequest, MetricsSnapshotRequest,
 };
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::helpers::{call, calls, canonical, host_tool, reply, scripted};
 
@@ -45,16 +44,6 @@ fn read_vault() -> HostTool {
     )
 }
 
-fn violation(error: &ish_harness::Error) -> String {
-    // Each SDK words the wrapper differently; the Rust policy message is the shared part.
-    error
-        .message()
-        .split_once("Content Policy Violation:")
-        .map_or("", |(_, policy)| policy)
-        .trim()
-        .to_string()
-}
-
 pub fn run() -> Result<(), Box<dyn Error>> {
     println!("=== Example 10: Guardrails, Metrics & Lifecycle Callbacks ===");
     let client = IshClient::open(ClientOptions::default())?;
@@ -66,22 +55,23 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         if let Some(event) = request.event {
             recorded.lock().unwrap().push(event.as_str().to_string());
         }
-        Ok(Json::Null)
+        Ok(Value::Null)
     });
     let observer = metrics
         .observer(MetricsObserverRequest::default())?
-        .observer;
+        .observer
+        .ok_or("the metrics interceptor returned no observer")?;
     let request = AgentRunRequest {
         agent_name: Some("secure_assistant".into()),
         system_prompt: Some("Answer briefly using the supplied knowledge tool.".into()),
         user_prompt: Some("Explain quantum computing.".into()),
         lifecycle_observers: Some(vec![observer]),
-        guardrails: Some(AgentRunRequestGuardrails {
-            tool_input: Some(vec![AgentRunRequestGuardrailsToolInputItem {
+        guardrails: Some(GuardrailSet {
+            tool_input: Some(vec![GuardrailRules {
                 blocked_keywords: Some(vec!["secret_key".into(), "social security".into()]),
                 ..Default::default()
             }]),
-            tool_output: Some(vec![AgentRunRequestGuardrailsToolOutputItem {
+            tool_output: Some(vec![GuardrailRules {
                 blocked_keywords: Some(vec!["restricted".into()]),
                 ..Default::default()
             }]),
@@ -94,6 +84,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         lifecycle: Some(observe),
         model: Some(scripted(vec![
             calls(vec![call(
+                "call_1",
                 "search_knowledge",
                 json!({"topic": "quantum computing"}),
             )]),
@@ -103,7 +94,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     };
     let result = client.agent_run(request, handlers, None)?;
     println!("1. Run with guardrails, a lifecycle callback and the Rust metrics observer");
-    println!("   Assistant: {}", result.content);
+    println!("   Assistant: {}", result.content.unwrap_or_default());
     println!("   Lifecycle events: {}", events.lock().unwrap().join(", "));
     let snapshot = metrics.snapshot(MetricsSnapshotRequest::default())?;
     println!(
@@ -114,8 +105,8 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     let blocked_input = AgentRunRequest {
         agent_name: Some("guardrail_input_check".into()),
         user_prompt: Some("Search for the supplied topic.".into()),
-        guardrails: Some(AgentRunRequestGuardrails {
-            tool_input: Some(vec![AgentRunRequestGuardrailsToolInputItem {
+        guardrails: Some(GuardrailSet {
+            tool_input: Some(vec![GuardrailRules {
                 blocked_keywords: Some(vec!["secret_key".into()]),
                 ..Default::default()
             }]),
@@ -126,6 +117,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     let handlers = AgentHandlers {
         tools: vec![search_knowledge()],
         model: Some(scripted(vec![calls(vec![call(
+            "call_2",
             "search_knowledge",
             json!({"topic": "secret_key"}),
         )])])),
@@ -137,7 +129,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             let error = GuardrailViolationError::try_from(error)?;
             println!(
                 "2. Rust guardrail rejected the tool input: {}",
-                violation(&error)
+                error.message()
             );
         }
     }
@@ -145,8 +137,8 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     let blocked_output = AgentRunRequest {
         agent_name: Some("guardrail_output_check".into()),
         user_prompt: Some("Read the vault entry.".into()),
-        guardrails: Some(AgentRunRequestGuardrails {
-            tool_output: Some(vec![AgentRunRequestGuardrailsToolOutputItem {
+        guardrails: Some(GuardrailSet {
+            tool_output: Some(vec![GuardrailRules {
                 blocked_keywords: Some(vec!["restricted".into()]),
                 ..Default::default()
             }]),
@@ -157,6 +149,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     let handlers = AgentHandlers {
         tools: vec![read_vault()],
         model: Some(scripted(vec![calls(vec![call(
+            "call_3",
             "read_vault",
             json!({"entry": "alpha"}),
         )])])),
@@ -168,7 +161,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             let error = GuardrailViolationError::try_from(error)?;
             println!(
                 "3. Rust guardrail rejected the tool output: {}",
-                violation(&error)
+                error.message()
             );
         }
     }

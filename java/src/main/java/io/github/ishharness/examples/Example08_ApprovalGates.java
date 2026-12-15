@@ -5,7 +5,7 @@ import static io.github.ishharness.examples.Helpers.*;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.github.ishharness.AgentHandlers;
 import io.github.ishharness.AgentRunRequest;
-import io.github.ishharness.AgentRunRequestApprovedActionsItem;
+import io.github.ishharness.ToolInvocation;
 import io.github.ishharness.ApprovalRequiredException;
 import io.github.ishharness.ClientOptions;
 import io.github.ishharness.HostTool;
@@ -37,30 +37,24 @@ public final class Example08_ApprovalGates {
 
     // 1. Define sensitive tools: the second one requires manual approval
     private static final List<HostTool> TOOLS = List.of(
-        new HostTool(
-            new ToolDescriptor()
-                .withName("list_services")
-                .withDescription("List running services.")
-                .withParameters(object("{\"type\": \"object\", \"properties\": {}}")),
-            ToolHandler.blocking((name, arguments, cancel) ->
+        new HostTool()
+            .withDescriptor(descriptor("list_services", "List running services.", "{\"type\": \"object\", \"properties\": {}}"))
+            .withHandler(ToolHandler.blocking((name, arguments, cancel) ->
                 text("Services: payment-service (OK), user-service (OK), database-cluster (HIGH LOAD)"))),
-        new HostTool(
-            new ToolDescriptor()
-                .withName("restart_cluster")
-                .withDescription("Restart a database cluster.")
-                .withParameters(object("""
+        new HostTool()
+            .withDescriptor(descriptor("restart_cluster", "Restart a database cluster.", """
                     {"type": "object",
                      "properties": {"cluster_name": {"type": "string"}, "force": {"type": "boolean"}},
-                     "required": ["cluster_name"]}"""))
-                .withRequiresApproval(true),
-            ToolHandler.blocking((name, arguments, cancel) -> {
+                     "required": ["cluster_name"]}""")
+                .withRequiresApproval(true))
+            .withHandler(ToolHandler.blocking((name, arguments, cancel) -> {
                 EXECUTIONS.add(arguments.get("cluster_name").asText());
                 return text("Simulated restart of '" + arguments.get("cluster_name").asText()
                     + "' with force=" + arguments.path("force").asBoolean(false) + ".");
             })));
 
     private static final Map<String, JsonNode> RESTART_ARGUMENTS = Map.of("cluster_name", text("production-db"));
-    private static final ToolCall RESTART_CALL = call("restart_cluster", RESTART_ARGUMENTS);
+    private static final ToolCall RESTART_CALL = call("call_1", "restart_cluster", RESTART_ARGUMENTS);
 
     private static void demoApproval(IshClient client, PersistenceStore persistence) {
         // Scripted host model so the example runs offline. The approved re-run asks
@@ -82,19 +76,21 @@ public final class Example08_ApprovalGates {
         System.out.println("User: " + prompt);
 
         String savedSnapshotId = null;
+        ToolInvocation savedAction = null;
 
         try {
             // Execution will pause at restart_cluster because requires_approval=true
             var res = client.agentRun(request, handlers, null);
-            System.out.println("Agent answered without approval: " + res.content());
+            System.out.println("Agent answered without approval: " + res.getContent());
         } catch (ApprovalRequiredException gate) {
-            var details = gate.typedDetails();
-            savedSnapshotId = details.snapshotId().orElseThrow();
+            var details = gate.typedDetails().orElseThrow();
+            savedSnapshotId = details.getSnapshotId();
+            savedAction = details.getAction();
             System.out.println("1. Approval gate triggered");
-            System.out.println("   Reason: " + details.reason().orElseThrow());
+            System.out.println("   Reason: " + details.getReason());
             System.out.println("   Snapshot saved: " + savedSnapshotId.startsWith("snap_"));
-            System.out.println("   Action: " + details.action().orElseThrow().get("name").asText());
-            System.out.println("   Arguments: " + canonical(details.action().orElseThrow().get("arguments")));
+            System.out.println("   Action: " + details.getAction().getName());
+            System.out.println("   Arguments: " + canonical(details.getAction().getArguments()));
             System.out.println("   Tool executions so far: " + EXECUTIONS.size());
         }
 
@@ -102,23 +98,21 @@ public final class Example08_ApprovalGates {
         if (savedSnapshotId != null) {
             System.out.println("2. Inspecting the persisted snapshot");
             var snap = persistence.getSnapshot(new PersistenceSnapshotGetRequest().withSnapshotId(savedSnapshotId));
-            var payload = snap.payload().orElseThrow();
+            var payload = snap.getPayload();
             System.out.println("   Trace recorded: " + !payload.get("trace_id").asText("").isEmpty());
             System.out.println("   Status: " + payload.get("status").asText());
-            System.out.println("   Revision: " + snap.revision().orElseThrow());
+            System.out.println("   Revision: " + snap.getRevision());
 
             // 3. Re-run with the exact action a human approved
             System.out.println("3. Re-running with the approved action");
             AgentRunRequest approved = new AgentRunRequest()
                 .withAgentName("ops_controller")
-                .withSystemPrompt(request.systemPrompt().orElseThrow())
+                .withSystemPrompt(request.getSystemPrompt())
                 .withUserPrompt(prompt)
                 .withPersistenceHandle(persistence.handleId())
-                .withApprovedActions(List.of(new AgentRunRequestApprovedActionsItem()
-                    .withName(RESTART_CALL.name().orElseThrow())
-                    .withArguments(RESTART_ARGUMENTS)));
+                .withApprovedActions(List.of(savedAction));
             var res = client.agentRun(approved, handlers, null);
-            System.out.println("   Final Assistant Response: " + res.content());
+            System.out.println("   Final Assistant Response: " + res.getContent());
             System.out.println("   Tool executions: " + EXECUTIONS.size());
         }
     }

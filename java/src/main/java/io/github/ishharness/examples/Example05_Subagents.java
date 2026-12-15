@@ -25,13 +25,10 @@ import java.util.Map;
  */
 public final class Example05_Subagents {
     // 1. Specialized tools for subagents
-    private static final HostTool SEARCH_MARKET_DATA = new HostTool(
-        new ToolDescriptor()
-            .withName("search_market_data")
-            .withDescription("Fetch recent trends for a market sector.")
-            .withParameters(object("""
-                {"type": "object", "properties": {"sector": {"type": "string"}}, "required": ["sector"]}""")),
-        ToolHandler.blocking((name, arguments, cancel) ->
+    private static final HostTool SEARCH_MARKET_DATA = new HostTool()
+        .withDescriptor(descriptor("search_market_data", "Fetch recent trends for a market sector.", """
+                {"type": "object", "properties": {"sector": {"type": "string"}}, "required": ["sector"]}"""))
+        .withHandler(ToolHandler.blocking((name, arguments, cancel) ->
             text("Sector " + arguments.get("sector").asText() + ": Growth 14.2% YoY, Top driver: Cloud AI infrastructure.")));
 
     public static void main(String[] args) throws Exception {
@@ -46,9 +43,9 @@ public final class Example05_Subagents {
                 AgentHandlers workerHandlers = new AgentHandlers()
                     .withTools(List.of(SEARCH_MARKET_DATA))
                     .withModel(scripted(
-                        calls(call("search_market_data", Map.of("sector", "Semiconductor"))),
+                        calls(call("call_1", "search_market_data", Map.of("sector", "Semiconductor"))),
                         reply("Semiconductors grew 14.2% YoY. Cloud AI infrastructure is the top driver.")));
-                return text(client.agentRun(worker, workerHandlers, null).content());
+                return text(client.agentRun(worker, workerHandlers, null).getContent());
             });
 
             // 3. Lead agent has market_analyst as an isolated subagent primitive
@@ -58,19 +55,19 @@ public final class Example05_Subagents {
                 .withSystemPrompt("You are a lead strategist. Delegate market research to your market_analyst subagent.")
                 .withUserPrompt(prompt);
             AgentHandlers leadHandlers = new AgentHandlers()
-                .withHostSubagents(List.of(new HostSubagent(
-                    new HostSubagentDescriptor()
+                .withHostSubagents(List.of(new HostSubagent()
+                    .withDescriptor(new HostSubagentDescriptor()
                         .withName("market_analyst")
-                        .withDescription("Analyzes market trends for a sector."),
-                    marketAnalyst)))
+                        .withDescription("Analyzes market trends for a sector."))
+                    .withHandler(marketAnalyst)))
                 .withModel(scripted(
-                    calls(call("task", Map.of("subagent_name", "market_analyst", "prompt", "Analyze the Semiconductor market."))),
+                    calls(call("call_2", "task", Map.of("subagent_name", "market_analyst", "prompt", "Analyze the Semiconductor market."))),
                     reply("Executive briefing: Semiconductors grew 14.2% YoY, led by Cloud AI infrastructure.")));
 
             System.out.println("User: " + prompt);
             var res = client.agentRun(lead, leadHandlers, null);
-            System.out.println("Lead Strategist Response: " + res.content());
-            System.out.println("Parent conversation history turns: " + res.history().size());
+            System.out.println("Lead Strategist Response: " + res.getContent());
+            System.out.println("Parent conversation history turns: " + res.getHistory().size());
             System.out.println("Notice: Subagent tool calls and internal deliberations were isolated to the child!");
         }
     }

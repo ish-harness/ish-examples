@@ -40,7 +40,7 @@ async function demoSyncIsolatedDelegation() {
     const workerHandlers = {
       tools: [SEARCH_MARKET_DATA],
       model: scripted(
-        { tool_calls: [{ name: "search_market_data", arguments: { sector: "Semiconductor" } }] },
+        { tool_calls: [{ id: "call_1", name: "search_market_data", arguments: { sector: "Semiconductor" } }] },
         { content: "Semiconductors grew 14.2% YoY. Cloud AI infrastructure is the top driver." },
       ),
     };
@@ -59,7 +59,7 @@ async function demoSyncIsolatedDelegation() {
       handler: ToolHandler.asynchronous(marketAnalyst),
     }],
     model: scripted(
-      { tool_calls: [{ name: "task", arguments: { subagent_name: "market_analyst", prompt: "Analyze the Semiconductor market." } }] },
+      { tool_calls: [{ id: "call_2", name: "task", arguments: { subagent_name: "market_analyst", prompt: "Analyze the Semiconductor market." } }] },
       { content: "Executive briefing: Semiconductors grew 14.2% YoY, led by Cloud AI infrastructure." },
     ),
   };

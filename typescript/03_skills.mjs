@@ -80,8 +80,8 @@ async function main() {
   const replies = [
     {
       tool_calls: [
-        { name: "run_static_analysis", arguments: { file_path: "src/main.py" } },
-        { name: "task", arguments: { subagent_name: "security_analyst", prompt: "Audit src/main.py" } },
+        { id: "call_1", name: "run_static_analysis", arguments: { file_path: "src/main.py" } },
+        { id: "call_2", name: "task", arguments: { subagent_name: "security_analyst", prompt: "Audit src/main.py" } },
       ],
     },
     { content: "Review complete: static analysis is clean and the security audit found no issues." },

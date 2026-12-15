@@ -51,8 +51,8 @@ public final class Example04_McpTools {
     /** Registers one tool and keeps the handler for the name Rust gives it. */
     private static void register(McpServer server, Map<String, ToolHandler> handlers, String descriptor, ToolHandler handler) {
         var registered = server.register(new McpServerRegisterRequest()
-            .withKind("tool").withDescriptor(node(object(descriptor))).withHasHandler(true));
-        handlers.put(registered.handler(), handler);
+            .withKind("tool").withDescriptor(object(descriptor)).withHasHandler(true));
+        handlers.put(registered.getHandler(), handler);
     }
 
     private static HttpServer startHttp(McpServer server, Map<String, ToolHandler> handlers) throws Exception {
@@ -60,12 +60,12 @@ public final class Example04_McpTools {
         http.createContext("/", exchange -> {
             try (exchange) {
                 JsonNode body = MAPPER.readTree(exchange.getRequestBody().readAllBytes());
-                var response = server.handle(new McpServerHandleRequest().withRequest(body), handlers, null).response();
-                if (response.isEmpty()) {
+                var response = server.handle(new McpServerHandleRequest().withRequest(body), handlers, null).getResponse();
+                if (response == null || response.isNull()) {
                     exchange.sendResponseHeaders(204, -1);
                     return;
                 }
-                byte[] payload = MAPPER.writeValueAsBytes(response.get());
+                byte[] payload = MAPPER.writeValueAsBytes(response);
                 exchange.getResponseHeaders().add("Content-Type", "application/json");
                 exchange.sendResponseHeaders(200, payload.length);
                 exchange.getResponseBody().write(payload);
@@ -104,26 +104,26 @@ public final class Example04_McpTools {
             HttpServer http = startHttp(server, handlers);
             try (McpClient mcp = McpClient.create(client,
                 new McpTransportStartRequest().withUrl("http://127.0.0.1:" + http.getAddress().getPort() + "/mcp"))) {
-                var tools = mcp.agentTools(new McpTransportAgentToolsRequest()).tools();
+                var tools = mcp.agentTools(new McpTransportAgentToolsRequest()).getTools();
                 System.out.println("Remote MCP tools:");
                 for (var item : tools) {
-                    System.out.println("- " + item.name() + ": " + item.description());
+                    System.out.println("- " + item.getName() + ": " + item.getDescription());
                 }
 
                 var direct = mcp.callTool(new McpTransportCallToolRequest()
-                    .withName("lookup_stock_price").withArguments(object("{\"symbol\": \"AAPL\"}")));
-                System.out.println("Direct MCP call: " + direct.text());
+                    .withName("lookup_stock_price").withArguments(node(Map.of("symbol", "AAPL"))));
+                System.out.println("Direct MCP call: " + direct.getText());
 
                 var model = scripted(
-                    calls(call("lookup_stock_price", Map.of("symbol", "GOOG"))),
+                    calls(call("call_1", "lookup_stock_price", Map.of("symbol", "GOOG"))),
                     reply("The MCP tool returned the GOOG quote."));
                 AgentRunRequest request = new AgentRunRequest()
                     .withAgentName("stock_helper")
                     .withSystemPrompt("Use the supplied market tools to answer the user.")
                     .withUserPrompt("Look up GOOG.")
-                    .withTools(tools.stream().map(Helpers::descriptor).toList());
+                    .withTools(tools);
                 var result = client.agentRun(request, new AgentHandlers().withModel(model), null);
-                System.out.println("Agent response: " + result.content());
+                System.out.println("Agent response: " + result.getContent());
             } finally {
                 http.stop(0);
             }

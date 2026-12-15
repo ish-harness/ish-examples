@@ -31,15 +31,11 @@ public static class Example02_Workflows
     private static void AddStep(WorkflowGraphBuilder builder, string id, bool? join = null, long? maxVisits = null) =>
         builder.AddNode(new WorkflowGraphAddNodeRequest
         {
-            Node = new WorkflowGraphAddNodeRequestNode { Id = id, Kind = WorkflowGraphAddNodeRequestNodeKind.Step, Handler = id, Join = join, MaxVisits = maxVisits },
+            Node = new GraphNode { Id = id, Kind = NodeKind.Step, Handler = id, Join = join, MaxVisits = maxVisits },
         });
 
     private static void AddEdge(WorkflowGraphBuilder builder, string from, string to) =>
         builder.AddEdge(new WorkflowGraphAddEdgeRequest { From = from, To = to });
-
-    /// <summary>The built graph is a JSON object; the run request takes it typed.</summary>
-    private static WorkflowGraph Graph(WorkflowGraphBuilder builder) =>
-        JsonSerializer.Deserialize<WorkflowGraph>(JsonSerializer.Serialize(builder.Build(new WorkflowGraphBuildRequest()).Graph))!;
 
     private static async Task RunOnboarding(IshClient client, string directory)
     {
@@ -72,7 +68,7 @@ public static class Example02_Workflows
             AddEdge(builder, "fetch_user", "enrich_profile");
             AddEdge(builder, "enrich_profile", "generate_report");
             AddEdge(builder, "generate_report", "END");
-            graph = Graph(builder);
+            graph = builder.Build(new WorkflowGraphBuildRequest()).Graph ?? throw new InvalidOperationException("graph missing");
         }
 
         using var workflow = await DurableWorkflow.CreateAsync(client,
@@ -81,10 +77,10 @@ public static class Example02_Workflows
         Console.WriteLine("PART 1: Durable onboarding pipeline with step memoization");
         var request = new WorkflowGraphRunRequest { Graph = graph, InitialState = JsonSerializer.SerializeToElement(new { user_id = "usr_ada" }) };
         var run1 = await workflow.RunGraphAsync(request, handlers);
-        Console.WriteLine($"Run 1 report: {run1.State.GetProperty("report").GetString()}");
+        Console.WriteLine($"Run 1 report: {run1.State!.Value.GetProperty("report").GetString()}");
         Console.WriteLine($"Step invocations after run 1: {Summary()}");
         var run2 = await workflow.RunGraphAsync(request, handlers);
-        Console.WriteLine($"Run 2 report: {run2.State.GetProperty("report").GetString()}");
+        Console.WriteLine($"Run 2 report: {run2.State!.Value.GetProperty("report").GetString()}");
         Console.WriteLine($"Step invocations after replay: {Summary()}");
     }
 
@@ -93,7 +89,7 @@ public static class Example02_Workflows
         Console.WriteLine("PART 2: Rust-routed fan-out, map, condition loop and connector replay");
         var connector = new MemoryConnector();
         using var store = await client.OpenPersistenceConnectorAsync(
-            new PersistenceOpenConnectorRequest { Mode = PersistenceOpenConnectorRequestMode.Memory },
+            new PersistenceOpenConnectorRequest { Mode = WalMode.Memory },
             StorageHandler.Blocking((request, _) => connector.Handle(request)));
         var calls = 0;
         ToolHandler Step(Func<JsonElement, object?> fn) => ToolHandler.Blocking((_, state, _) =>
@@ -122,9 +118,9 @@ public static class Example02_Workflows
             AddStep(builder, "join", join: true);
             builder.AddNode(new WorkflowGraphAddNodeRequest
             {
-                Node = new WorkflowGraphAddNodeRequestNode
+                Node = new GraphNode
                 {
-                    Id = "map", Kind = WorkflowGraphAddNodeRequestNodeKind.MapFanOut, Handler = "map",
+                    Id = "map", Kind = NodeKind.MapFanOut, Handler = "map",
                     ItemsPath = "items", OutputKey = "mapped", MaxConcurrency = 2,
                 },
             });
@@ -139,12 +135,12 @@ public static class Example02_Workflows
             builder.AddConditional(new WorkflowGraphAddConditionalRequest
             {
                 From = "verify",
-                Branches = [new ConditionalBranch { When = new ConditionCompare { Op = new ConditionCompareOp("lt"), Path = "score", Value = JsonSerializer.SerializeToElement(1.0) }, To = "draft" }],
+                Branches = [new ConditionalBranch { When = new ConditionCompare { Op = new CompareOperator("lt"), Path = "score", Value = JsonSerializer.SerializeToElement(1.0) }, To = "draft" }],
                 Default = "END",
             });
-            builder.SetReducer(new WorkflowGraphSetReducerRequest { Field = "ordered", Reducer = WorkflowGraphSetReducerRequestReducer.Append });
-            builder.SetReducer(new WorkflowGraphSetReducerRequest { Field = "sum", Reducer = WorkflowGraphSetReducerRequestReducer.Sum });
-            graph = Graph(builder);
+            builder.SetReducer(new WorkflowGraphSetReducerRequest { Field = "ordered", Reducer = StateReducer.Append });
+            builder.SetReducer(new WorkflowGraphSetReducerRequest { Field = "sum", Reducer = StateReducer.Sum });
+            graph = builder.Build(new WorkflowGraphBuildRequest()).Graph ?? throw new InvalidOperationException("graph missing");
         }
 
         using var workflow = DurableWorkflow.Borrow(client, store.HandleId(), new DurableWorkflowOptions { WorkflowId = "wf-control-flow-example" });
@@ -161,55 +157,52 @@ public static class Example02_Workflows
     /// <summary>Example host storage adapter; Rust retains WAL and workflow semantics.</summary>
     private sealed class MemoryConnector
     {
-        private readonly Dictionary<(string, string), JsonElement> _rows = new();
+        private readonly Dictionary<(string, string), StorageRecord> _rows = new();
         private readonly object _lock = new();
+
+        /// <summary>One member of a record by name: its revision, or one of the members Rust does not model.</summary>
+        private static string? Field(StorageRecord record, string name) =>
+            name == "revision" ? record.Revision?.ToString() : record.Extra.TryGetValue(name, out var value) ? value.GetRawText() : null;
 
         public JsonElement Handle(StorageRequest request)
         {
-            // Dispatch on the request's op string: get, put, put_if, query or delete. The typed
-            // request is read back as JSON because get and delete have identical shapes.
-            var call = JsonSerializer.SerializeToElement((object)request);
-            string Text(string name) => call.GetProperty(name).GetString()!;
+            // Dispatch on the request type (its op is get, put, put_if, query or delete).
             lock (_lock)
             {
-                switch (Text("op"))
+                static (string, string) Id(string? collection, string? key) => (collection ?? "", key ?? "");
+                switch (request)
                 {
-                    case "get":
-                        return _rows.TryGetValue((Text("collection"), Text("key")), out var row) ? row : JsonSerializer.SerializeToElement<object?>(null);
-                    case "put":
-                        _rows[(Text("collection"), Text("key"))] = call.GetProperty("record").Clone();
+                    case StorageGet get:
+                        return JsonSerializer.SerializeToElement(_rows.GetValueOrDefault(Id(get.Collection, get.Key)));
+                    case StoragePut put:
+                        _rows[Id(put.Collection, put.Key)] = put.Record ?? throw new InvalidOperationException("record required");
                         return JsonSerializer.SerializeToElement<object?>(null);
-                    case "put_if":
+                    case StoragePutIf putIf:
                     {
-                        var id = (Text("collection"), Text("key"));
-                        JsonElement? revision = _rows.TryGetValue(id, out var current) && current.TryGetProperty("revision", out var r) ? r : null;
-                        JsonElement? expected = call.TryGetProperty("expected_revision", out var e) && e.ValueKind != JsonValueKind.Null ? e : null;
-                        if (revision?.GetRawText() != expected?.GetRawText()) return JsonSerializer.SerializeToElement(false);
-                        _rows[id] = call.GetProperty("record").Clone();
+                        var id = Id(putIf.Collection, putIf.Key);
+                        var revision = _rows.TryGetValue(id, out var current) ? current.Revision : null;
+                        if (revision != putIf.ExpectedRevision) return JsonSerializer.SerializeToElement(false);
+                        _rows[id] = putIf.Record ?? throw new InvalidOperationException("record required");
                         return JsonSerializer.SerializeToElement(true);
                     }
-                    case "query":
+                    case StorageQuery query:
                     {
-                        var collection = Text("collection");
-                        var filters = call.TryGetProperty("filters", out var f) && f.ValueKind == JsonValueKind.Object ? f.EnumerateObject().ToList() : [];
-                        var rows = _rows.Where(p => p.Key.Item1 == collection
-                                && filters.All(x => p.Value.TryGetProperty(x.Name, out var v) && v.GetRawText() == x.Value.GetRawText()))
+                        var rows = _rows.Where(p => p.Key.Item1 == query.Collection
+                                && (query.Filters is not { ValueKind: JsonValueKind.Object } filters || filters.EnumerateObject().All(x => Field(p.Value, x.Name) == x.Value.GetRawText())))
                             .Select(p => p.Value).ToList();
-                        if (call.TryGetProperty("order_by", out var order) && order.ValueKind == JsonValueKind.String)
+                        if (query.OrderBy is { } name)
                         {
-                            var name = order.GetString()!;
-                            var descending = call.TryGetProperty("descending", out var d) && d.ValueKind == JsonValueKind.True;
-                            Func<JsonElement, string> sortKey = row => row.TryGetProperty(name, out var v) ? v.GetRawText() : "";
-                            rows = (descending ? rows.OrderByDescending(sortKey, StringComparer.Ordinal) : rows.OrderBy(sortKey, StringComparer.Ordinal)).ToList();
+                            Func<StorageRecord, string> sortKey = row => Field(row, name) ?? "";
+                            rows = (query.Descending == true ? rows.OrderByDescending(sortKey, StringComparer.Ordinal) : rows.OrderBy(sortKey, StringComparer.Ordinal)).ToList();
                         }
-                        if (call.TryGetProperty("limit", out var limit) && limit.ValueKind == JsonValueKind.Number) rows = rows.Take(limit.GetInt32()).ToList();
+                        if (query.Limit is { } limit) rows = rows.Take((int)limit).ToList();
                         return JsonSerializer.SerializeToElement(rows);
                     }
-                    case "delete":
-                        return JsonSerializer.SerializeToElement(_rows.Remove((Text("collection"), Text("key"))));
+                    case StorageDelete delete:
+                        return JsonSerializer.SerializeToElement(_rows.Remove(Id(delete.Collection, delete.Key)));
                 }
             }
-            throw new InvalidOperationException($"unsupported storage request: {call.GetRawText()}");
+            throw new InvalidOperationException($"unsupported storage request: {request}");
         }
     }
 }

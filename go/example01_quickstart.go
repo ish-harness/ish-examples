@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"fmt"
 
 	"github.com/ish-harness/ish-harness/sdks/go/ish"
@@ -39,7 +38,7 @@ func run01Quickstart() error {
 		reply("Tokyo is 72°F with clear skies. The 5-day trip is about $1650.00."),
 	)
 
-	client, err := ish.OpenIshClient(ish.ClientOptions{})
+	client, err := ish.NewIshClient(ish.ClientOptions{})
 	if err != nil {
 		return err
 	}
@@ -55,11 +54,11 @@ func run01Quickstart() error {
 		UserPrompt:   &prompt,
 	}
 	handlers := ish.AgentHandlers{Tools: []ish.HostTool{getWeather, calculateTripCost}, Model: model}
-	result, err := client.AgentRun(context.Background(), request, handlers)
+	result, err := client.AgentRun(request, handlers, nil)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Assistant: %s\n", result.Content)
-	fmt.Printf("Tool calls: %d\n", result.ToolCallsCount)
+	fmt.Printf("Assistant: %s\n", val(result.Content))
+	fmt.Printf("Tool calls: %d\n", val(result.ToolCallsCount))
 	return nil
 }

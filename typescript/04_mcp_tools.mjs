@@ -28,6 +28,7 @@ function calculateCurrencyExchange(name, { amount = 0.0, from_currency = "USD", 
 async function buildServer(client) {
   const server = await McpServer.createAsync(client, { server_name: "sample-mcp-server", server_version: "1.0.0" });
   const handlers = {};
+  /** @type {Array<[any, (name: string, args: any) => string]>} */
   const tools = [
     [
       {
@@ -101,7 +102,7 @@ async function main() {
     console.log(`Direct MCP call: ${direct.text}`);
 
     const replies = [
-      { tool_calls: [{ name: "lookup_stock_price", arguments: { symbol: "GOOG" } }] },
+      { tool_calls: [{ id: "call_2", name: "lookup_stock_price", arguments: { symbol: "GOOG" } }] },
       { content: "The MCP tool returned the GOOG quote." },
     ];
 

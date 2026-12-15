@@ -29,8 +29,8 @@ public static class Example07_SandboxedFilesystem
 
         // 1. Create the sandbox and retrieve its tools
         using var sandbox = await Sandbox.CreateAsync(client, new SandboxCreateRequest { RootDir = sandboxDir });
-        var fsTools = (await sandbox.AgentToolsAsync(new SandboxToolsRequest())).Tools;
-        Console.WriteLine($"1. Loaded {fsTools.Count} filesystem tools: {string.Join(", ", fsTools.Select(item => item["name"].GetString()))}");
+        var fsTools = (await sandbox.AgentToolsAsync(new SandboxToolsRequest())).Tools ?? [];
+        Console.WriteLine($"1. Loaded {fsTools.Count} filesystem tools: {string.Join(", ", fsTools.Select(item => item.Name))}");
 
         // 2. Write and Read a file
         Console.WriteLine("2. Writing 'config.json' inside sandbox:");
@@ -73,13 +73,13 @@ public static class Example07_SandboxedFilesystem
             AgentName = "file_assistant",
             SystemPrompt = "You manage files inside the sandbox.",
             UserPrompt = "Save a note and read it back.",
-            Tools = Descriptors(fsTools),
+            Tools = fsTools,
         };
         var handlers = new AgentHandlers
         {
             Model = Scripted(
-                Calls(Call("write_file", new { path = "notes.txt", content = "Written by the agent." })),
-                Calls(Call("read_file", new { path = "notes.txt" })),
+                Calls(Call("call_1", "write_file", new { path = "notes.txt", content = "Written by the agent." })),
+                Calls(Call("call_2", "read_file", new { path = "notes.txt" })),
                 Reply("I saved and re-read notes.txt.")),
         };
         var result = await client.AgentRunAsync(request, handlers);
@@ -88,8 +88,9 @@ public static class Example07_SandboxedFilesystem
         Console.WriteLine($"   notes.txt -> {(await sandbox.ReadFileAsync(new SandboxReadFileRequest { Path = "notes.txt" })).Output}");
 
         // 9. In-process evaluation
-        Console.WriteLine("9. In-process code evaluation with sandbox.eval_expression:");
-        var evaluated = await client.SandboxEvalExpressionAsync(new SandboxEvalExpressionRequest { Code = "sum([x**2 for x in range(1, 11)])" });
+        Console.WriteLine("9. In-process code evaluation with CodeEvaluator:");
+        using var evaluator = new CodeEvaluator(client);
+        var evaluated = await evaluator.EvalCodeAsync(new SandboxEvalExpressionRequest { Code = "sum([x**2 for x in range(1, 11)])" });
         Console.WriteLine($"   eval('sum([x**2 for x in range(1, 11)])') -> {evaluated.Output}");
 
         // 10. Declarative Permission Rules
@@ -102,8 +103,8 @@ public static class Example07_SandboxedFilesystem
                 new PermissionRule { Paths = ["*.json"], Operations = ["read", "write"], Mode = "allow" },
             ],
         });
-        var allowed = (await permissions.ExplainAsync(new PermissionsCheckRequest { Operation = "read", Path = "config.json" })).Allowed ? "true" : "false";
-        var denied = (await permissions.ExplainAsync(new PermissionsCheckRequest { Operation = "read", Path = ".env.secret" })).Allowed ? "true" : "false";
+        var allowed = (await permissions.ExplainAsync(new PermissionsCheckRequest { Operation = "read", Path = "config.json" })).Allowed == true ? "true" : "false";
+        var denied = (await permissions.ExplainAsync(new PermissionsCheckRequest { Operation = "read", Path = ".env.secret" })).Allowed == true ? "true" : "false";
         Console.WriteLine($"   Check read on 'config.json': allowed={allowed}");
         Console.WriteLine($"   Check read on '.env.secret': allowed={denied}");
 

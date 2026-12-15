@@ -4,12 +4,12 @@
 //! - A bounded Sandbox that prevents path traversal attacks
 //! - Built-in filesystem tools: read_file, write_file, edit_file, delete, ls, glob, grep, execute
 //! - An agent that drives those tools through a scripted host model
-//! - In-process mathematical and data-transformation evaluation (the sandbox.eval_expression operation)
+//! - In-process mathematical and data-transformation evaluation (CodeEvaluator)
 //! - Declarative permission rules (PermissionsManager; allow/deny policies with glob matching)
 use std::error::Error;
 
 use ish_harness::{
-    AgentHandlers, AgentRunRequest, ClientOptions, IshClient, PermissionRule,
+    AgentHandlers, AgentRunRequest, ClientOptions, CodeEvaluator, IshClient, PermissionRule,
     PermissionsCheckRequest, PermissionsCreateRequest, PermissionsManager, Sandbox,
     SandboxCreateRequest, SandboxDeleteRequest, SandboxEditFileRequest,
     SandboxEvalExpressionRequest, SandboxGlobRequest, SandboxGrepRequest, SandboxLsRequest,
@@ -17,7 +17,7 @@ use ish_harness::{
 };
 use serde_json::json;
 
-use super::helpers::{call, calls, descriptors, reply, scripted};
+use super::helpers::{call, calls, reply, scripted};
 
 fn main_demo(sandbox_dir: &std::path::Path) -> Result<(), Box<dyn Error>> {
     println!("=== Example 07: Sandboxed Filesystem & Declarative Permissions ===");
@@ -31,10 +31,13 @@ fn main_demo(sandbox_dir: &std::path::Path) -> Result<(), Box<dyn Error>> {
             ..Default::default()
         },
     )?;
-    let fs_tools = sandbox.agent_tools(SandboxToolsRequest::default())?.tools;
+    let fs_tools = sandbox
+        .agent_tools(SandboxToolsRequest::default())?
+        .tools
+        .unwrap_or_default();
     let names: Vec<&str> = fs_tools
         .iter()
-        .filter_map(|tool| tool["name"].as_str())
+        .filter_map(|tool| tool.name.as_deref())
         .collect();
     println!(
         "1. Loaded {} filesystem tools: {}",
@@ -47,7 +50,8 @@ fn main_demo(sandbox_dir: &std::path::Path) -> Result<(), Box<dyn Error>> {
                 path: Some(path.into()),
                 ..Default::default()
             })?
-            .output)
+            .output
+            .unwrap_or_default())
     };
 
     // 2. Write and Read a file
@@ -57,7 +61,7 @@ fn main_demo(sandbox_dir: &std::path::Path) -> Result<(), Box<dyn Error>> {
         content: Some(r#"{"app": "ish-harness", "port": 8080, "debug": true}"#.into()),
         ..Default::default()
     })?;
-    println!("   {}", written.output);
+    println!("   {}", written.output.unwrap_or_default());
 
     println!("3. Reading 'config.json':");
     println!("   {}", read("config.json")?);
@@ -70,7 +74,7 @@ fn main_demo(sandbox_dir: &std::path::Path) -> Result<(), Box<dyn Error>> {
         replacement: Some(r#""port": 9090"#.into()),
         ..Default::default()
     })?;
-    println!("   {}", edited.output);
+    println!("   {}", edited.output.unwrap_or_default());
 
     // 5. List directory contents
     println!("5. Listing directory:");
@@ -82,6 +86,7 @@ fn main_demo(sandbox_dir: &std::path::Path) -> Result<(), Box<dyn Error>> {
                 ..Default::default()
             })?
             .output
+            .unwrap_or_default()
     );
 
     // 6. Pattern search with glob and grep
@@ -94,6 +99,7 @@ fn main_demo(sandbox_dir: &std::path::Path) -> Result<(), Box<dyn Error>> {
                 ..Default::default()
             })?
             .output
+            .unwrap_or_default()
     );
     println!(
         "   grep(9090) -> {}",
@@ -103,6 +109,7 @@ fn main_demo(sandbox_dir: &std::path::Path) -> Result<(), Box<dyn Error>> {
                 ..Default::default()
             })?
             .output
+            .unwrap_or_default()
     );
 
     // 7. Path traversal is refused by the sandbox
@@ -118,33 +125,43 @@ fn main_demo(sandbox_dir: &std::path::Path) -> Result<(), Box<dyn Error>> {
         agent_name: Some("file_assistant".into()),
         system_prompt: Some("You manage files inside the sandbox.".into()),
         user_prompt: Some("Save a note and read it back.".into()),
-        tools: Some(descriptors(&fs_tools)?),
+        tools: Some(fs_tools),
         ..Default::default()
     };
     let handlers = AgentHandlers {
         model: Some(scripted(vec![
             calls(vec![call(
+                "call_1",
                 "write_file",
                 json!({"path": "notes.txt", "content": "Written by the agent."}),
             )]),
-            calls(vec![call("read_file", json!({"path": "notes.txt"}))]),
+            calls(vec![call(
+                "call_2",
+                "read_file",
+                json!({"path": "notes.txt"}),
+            )]),
             reply("I saved and re-read notes.txt."),
         ])),
         ..Default::default()
     };
     let result = client.agent_run(request, handlers, None)?;
-    println!("   Assistant: {}", result.content);
-    println!("   Tool calls: {}", result.tool_calls_count);
+    println!("   Assistant: {}", result.content.unwrap_or_default());
+    println!(
+        "   Tool calls: {}",
+        result.tool_calls_count.unwrap_or_default()
+    );
     println!("   notes.txt -> {}", read("notes.txt")?);
 
     // 9. In-process evaluation
-    println!("9. In-process code evaluation with sandbox.eval_expression:");
-    let evaluated = client.sandbox_eval_expression(SandboxEvalExpressionRequest {
+    println!("9. In-process code evaluation with CodeEvaluator:");
+    let evaluator = CodeEvaluator::new(&client);
+    let evaluated = evaluator.eval_code(SandboxEvalExpressionRequest {
         code: Some("sum([x**2 for x in range(1, 11)])".into()),
     })?;
+    evaluator.close()?;
     println!(
         "   eval('sum([x**2 for x in range(1, 11)])') -> {}",
-        evaluated.output
+        evaluated.output.unwrap_or_default()
     );
 
     // 10. Declarative Permission Rules
@@ -174,7 +191,8 @@ fn main_demo(sandbox_dir: &std::path::Path) -> Result<(), Box<dyn Error>> {
                 path: Some(path.into()),
                 ..Default::default()
             })?
-            .allowed)
+            .allowed
+            .unwrap_or(false))
     };
     println!(
         "   Check read on 'config.json': allowed={}",
@@ -196,6 +214,7 @@ fn main_demo(sandbox_dir: &std::path::Path) -> Result<(), Box<dyn Error>> {
                 ..Default::default()
             })?
             .output
+            .unwrap_or_default()
     );
     sandbox.close()?;
     client.close()?;

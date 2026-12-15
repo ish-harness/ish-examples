@@ -122,7 +122,7 @@ async def main() -> None:
     try:
         mcp = await McpClient.create_async(
             client, McpTransportStartRequest(url=f"http://127.0.0.1:{http.server_port}/mcp"))
-        tools = (await mcp.agent_tools_async(McpTransportAgentToolsRequest())).tools
+        tools = (await mcp.agent_tools_async(McpTransportAgentToolsRequest())).tools or []
         print("Remote MCP tools:")
         for item in tools:
             print(f"- {item.name}: {item.description}")
@@ -133,7 +133,7 @@ async def main() -> None:
 
         replies = iter(
             [
-                ModelResponse(tool_calls=[ToolCall(name="lookup_stock_price", arguments={"symbol": "GOOG"})]),
+                ModelResponse(tool_calls=[ToolCall(id="call_1", name="lookup_stock_price", arguments={"symbol": "GOOG"})]),
                 ModelResponse(content="The MCP tool returned the GOOG quote."),
             ]
         )

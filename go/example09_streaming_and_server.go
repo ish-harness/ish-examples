@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -44,7 +43,7 @@ func demoInProcessStreaming(client ish.IshClient, handlers ish.AgentHandlers) er
 	fmt.Printf("User: %s\n", prompt)
 
 	tokenCount := 0
-	stream, err := client.AgentStream(context.Background(), agentRequest(prompt), handlers)
+	stream, err := client.AgentStream(agentRequest(prompt), handlers, nil)
 	if err != nil {
 		return err
 	}
@@ -53,13 +52,13 @@ func demoInProcessStreaming(client ish.IshClient, handlers ish.AgentHandlers) er
 		if err != nil {
 			return err
 		}
-		data, _ := event["data"].(map[string]any)
-		switch event["event_type"] {
+		data, _ := event.Data.(map[string]any)
+		switch val(event.EventType) {
 		case "token":
-			fmt.Printf("   Event: token %v\n", event["data"])
+			fmt.Printf("   Event: token %v\n", event.Data)
 			tokenCount++
 		case "tool_start", "tool_end":
-			fmt.Printf("   Event: %v %v\n", event["event_type"], data["name"])
+			fmt.Printf("   Event: %v %v\n", val(event.EventType), data["name"])
 		case "done":
 			fmt.Println("   Event: done")
 		}
@@ -82,15 +81,15 @@ func demoNativeHTTPServer(client ish.IshClient, handlers ish.AgentHandlers) erro
 	// The server calls these handlers: run answers POST /run, stream/stream_next/stream_close
 	// feed GET /stream one event at a time.
 	serverHandlers := map[string]ish.ToolHandler{
-		"run": ish.BlockingToolHandler(func(ctx context.Context, _ string, arguments any) (any, error) {
-			result, err := client.AgentRun(ctx, agentRequest(fmt.Sprint(object(arguments)["prompt"])), handlers)
+		"run": ish.ToolHandler{}.Blocking(func(_ string, arguments any, _ *ish.Cancellation) (any, error) {
+			result, err := client.AgentRun(agentRequest(fmt.Sprint(object(arguments)["prompt"])), handlers, nil)
 			if err != nil {
 				return nil, err
 			}
 			return map[string]any{"content": result.Content, "trace_id": result.TraceId}, nil
 		}),
-		"stream": ish.BlockingToolHandler(func(_ context.Context, _ string, arguments any) (any, error) {
-			opened, err := client.AgentStream(context.Background(), agentRequest(fmt.Sprint(object(arguments)["prompt"])), handlers)
+		"stream": ish.ToolHandler{}.Blocking(func(_ string, arguments any, _ *ish.Cancellation) (any, error) {
+			opened, err := client.AgentStream(agentRequest(fmt.Sprint(object(arguments)["prompt"])), handlers, nil)
 			if err != nil {
 				return nil, err
 			}
@@ -99,7 +98,7 @@ func demoNativeHTTPServer(client ish.IshClient, handlers ish.AgentHandlers) erro
 			mu.Unlock()
 			return nil, nil
 		}),
-		"stream_next": ish.BlockingToolHandler(func(_ context.Context, _ string, arguments any) (any, error) {
+		"stream_next": ish.ToolHandler{}.Blocking(func(_ string, arguments any, _ *ish.Cancellation) (any, error) {
 			event, err := stream(arguments).Next()
 			if err != nil {
 				return nil, err
@@ -109,7 +108,7 @@ func demoNativeHTTPServer(client ish.IshClient, handlers ish.AgentHandlers) erro
 			}
 			return map[string]any{"events": []any{event}, "done": false}, nil
 		}),
-		"stream_close": ish.BlockingToolHandler(func(_ context.Context, _ string, arguments any) (any, error) {
+		"stream_close": ish.ToolHandler{}.Blocking(func(_ string, arguments any, _ *ish.Cancellation) (any, error) {
 			closing := stream(arguments)
 			mu.Lock()
 			delete(streams, fmt.Sprint(object(arguments)["request_id"]))
@@ -118,7 +117,7 @@ func demoNativeHTTPServer(client ish.IshClient, handlers ish.AgentHandlers) erro
 		}),
 	}
 	server, err := client.OpenHttpServer(ish.HttpServerOpenRequest{
-		Handlers: []ish.HttpServerOpenRequestHandlersItem{ish.HttpServerOpenRequestHandlersItemRun, ish.HttpServerOpenRequestHandlersItemStream},
+		Handlers: []ish.ServerHandler{ish.ServerHandlerRun, ish.ServerHandlerStream},
 		Options:  &ish.HttpServerOptions{Host: ptr("127.0.0.1"), Port: ptr(int64(0))},
 	}, serverHandlers)
 	if err != nil {
@@ -194,7 +193,7 @@ func demoNativeHTTPServer(client ish.IshClient, handlers ish.AgentHandlers) erro
 
 func run09StreamingAndServer() error {
 	fmt.Println("=== Example 09: Streaming & HTTP/SSE Server ===")
-	client, err := ish.OpenIshClient(ish.ClientOptions{})
+	client, err := ish.NewIshClient(ish.ClientOptions{})
 	if err != nil {
 		return err
 	}

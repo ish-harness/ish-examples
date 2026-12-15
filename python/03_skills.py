@@ -52,7 +52,7 @@ async def main():
     registry = await SkillCatalog.create_async(client, SkillsCreateRequest())
     await registry.add_search_path_async(SkillsAddSearchPathRequest(path=str(skills_dir)))
 
-    loaded = (await registry.list_async(SkillsListRequest())).skills
+    loaded = (await registry.list_async(SkillsListRequest())).skills or []
     print(f"1. Discovered {len(loaded)} skills:")
     for name, description in loaded:
         print(f"   - {name}: {description}")
@@ -63,19 +63,19 @@ async def main():
 
     # 3. Level 2 Progressive Disclosure: On-demand instruction inspection
     review_dir = str(skills_dir / "code-review")
-    review_content = (await registry.get_async(SkillsGetRequest(name="code-review"))).content
+    review_content = (await registry.get_async(SkillsGetRequest(name="code-review"))).content or ""
     print("3. Level 2 instructions preview for code-review:")
     print(review_content[:160])
 
     # 4. Level 3 Progressive Disclosure: References & Script Resources
-    refs = (await registry.list_files_async(SkillsListFilesRequest(skill_dir=review_dir, subdir="references"))).files
+    refs = (await registry.list_files_async(SkillsListFilesRequest(skill_dir=review_dir, subdir="references"))).files or []
     print(f"4. Level 3 references for code-review: {json.dumps(refs)}")
     checklist = (await registry.read_reference_async(SkillsReadReferenceRequest(
-        skill_dir=review_dir, skill_name="code-review", relative_path=refs[0]))).content
+        skill_dir=review_dir, skill_name="code-review", relative_path=refs[0]))).content or ""
     print(f"   {refs[0]} preview:")
     print(checklist[:180])
     scripts = (await registry.list_files_async(SkillsListFilesRequest(
-        skill_dir=str(skills_dir / "data-analyst"), subdir="scripts"))).files
+        skill_dir=str(skills_dir / "data-analyst"), subdir="scripts"))).files or []
     print(f"   Level 3 scripts for data-analyst: {json.dumps(scripts)}")
 
     # 5. Compose the loaded skill with a host tool, a host subagent and scoped memory
@@ -116,8 +116,8 @@ async def main():
 
     replies = iter([
         ModelResponse(tool_calls=[
-            ToolCall(name="run_static_analysis", arguments={"file_path": "src/main.py"}),
-            ToolCall(name="task", arguments={"subagent_name": "security_analyst", "prompt": "Audit src/main.py"}),
+            ToolCall(id="call_1", name="run_static_analysis", arguments={"file_path": "src/main.py"}),
+            ToolCall(id="call_2", name="task", arguments={"subagent_name": "security_analyst", "prompt": "Audit src/main.py"}),
         ]),
         ModelResponse(content="Review complete: static analysis is clean and the security audit found no issues."),
     ])

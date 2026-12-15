@@ -8,9 +8,9 @@ use std::error::Error;
 
 use ish_harness::{
     AgentHandlers, AgentRunRequest, ClientOptions, HostSubagent, HostSubagentDescriptor, IshClient,
-    Json, ToolHandler,
+    ToolHandler,
 };
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::helpers::{call, calls, host_tool, reply, scripted};
 
@@ -33,29 +33,32 @@ pub fn run() -> Result<(), Box<dyn Error>> {
 
     // 2. Worker subagent: its handler runs a separate agent with its own tools and model
     let worker_client = client.clone();
-    let market_analyst =
-        ToolHandler::blocking(move |_name, arguments, _cancel| {
-            let worker = AgentRunRequest {
-                agent_name: Some("market_analyst".into()),
-                system_prompt: Some("You analyze market trends concisely in 2 sentences.".into()),
-                user_prompt: Some(arguments["prompt"].as_str().unwrap_or("").into()),
-                ..Default::default()
-            };
-            let worker_handlers =
-                AgentHandlers {
-                    tools: vec![search_market_data.clone()],
-                    model: Some(scripted(vec![
-                calls(vec![call("search_market_data", json!({"sector": "Semiconductor"}))]),
+    let market_analyst = ToolHandler::blocking(move |_name, arguments, _cancel| {
+        let worker = AgentRunRequest {
+            agent_name: Some("market_analyst".into()),
+            system_prompt: Some("You analyze market trends concisely in 2 sentences.".into()),
+            user_prompt: Some(arguments["prompt"].as_str().unwrap_or("").into()),
+            ..Default::default()
+        };
+        let worker_handlers = AgentHandlers {
+            tools: vec![search_market_data.clone()],
+            model: Some(scripted(vec![
+                calls(vec![call(
+                    "call_1",
+                    "search_market_data",
+                    json!({"sector": "Semiconductor"}),
+                )]),
                 reply("Semiconductors grew 14.2% YoY. Cloud AI infrastructure is the top driver."),
             ])),
-                    ..Default::default()
-                };
-            Ok(Json::String(
-                worker_client
-                    .agent_run(worker, worker_handlers, None)?
-                    .content,
-            ))
-        });
+            ..Default::default()
+        };
+        Ok(Value::String(
+            worker_client
+                .agent_run(worker, worker_handlers, None)?
+                .content
+                .unwrap_or_default(),
+        ))
+    });
 
     // 3. Lead agent has market_analyst as an isolated subagent primitive
     let prompt = "Give me an executive briefing on the Semiconductor market.";
@@ -70,15 +73,16 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     };
     let lead_handlers = AgentHandlers {
         host_subagents: vec![HostSubagent {
-            descriptor: HostSubagentDescriptor {
+            descriptor: Some(HostSubagentDescriptor {
                 name: Some("market_analyst".into()),
                 description: Some("Analyzes market trends for a sector.".into()),
                 ..Default::default()
-            },
-            handler: market_analyst,
+            }),
+            handler: Some(market_analyst),
         }],
         model: Some(scripted(vec![
             calls(vec![call(
+                "call_2",
                 "task",
                 json!({"subagent_name": "market_analyst", "prompt": "Analyze the Semiconductor market."}),
             )]),
@@ -89,8 +93,14 @@ pub fn run() -> Result<(), Box<dyn Error>> {
 
     println!("User: {prompt}");
     let res = client.agent_run(lead, lead_handlers, None)?;
-    println!("Lead Strategist Response: {}", res.content);
-    println!("Parent conversation history turns: {}", res.history.len());
+    println!(
+        "Lead Strategist Response: {}",
+        res.content.unwrap_or_default()
+    );
+    println!(
+        "Parent conversation history turns: {}",
+        res.history.unwrap_or_default().len()
+    );
     println!("Notice: Subagent tool calls and internal deliberations were isolated to the child!");
     client.close()?;
     Ok(())

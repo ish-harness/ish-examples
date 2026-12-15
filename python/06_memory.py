@@ -67,13 +67,13 @@ async def demo_scoped_memory(client: IshClient):
 
     # 3. Substring search across all scopes
     print("3. Substring search across all scopes:")
-    for r in (await store.search_async(MemorySearchRequest(query="cluster"))).results:
-        print(f"   Found [{r.scope.upper()}] {r.key} = {r.content}")
+    for r in (await store.search_async(MemorySearchRequest(query="cluster"))).results or []:
+        print(f"   Found [{(r.scope or '').upper()}] {r.key} = {r.content}")
 
     # 4. Integrate memory through the request fields; a scripted model uses the memory tools
     print("4. Attaching Rust-generated memory instructions and tools explicitly:")
-    tools = (await store.agent_tools_async(MemoryAgentToolsRequest())).tools
-    print(f"   Agent tools: {', '.join(item.name for item in tools)}")
+    tools = (await store.agent_tools_async(MemoryAgentToolsRequest())).tools or []
+    print(f"   Agent tools: {', '.join(item.name or '' for item in tools)}")
     prompt_block = (await store.get_system_prompt_block_async(MemoryPromptRequest())).prompt_block
     prompt = "What is my preferred output format?"
     request = AgentRunRequest(
@@ -91,8 +91,8 @@ async def demo_scoped_memory(client: IshClient):
     )
     handlers = AgentHandlers(model=scripted(
         ModelResponse(tool_calls=[
-            ToolCall(name="recall_memory", arguments={"query": "preferred_format", "scope": "user"}),
-            ToolCall(name="persist_memory", arguments={"key": "last_question", "content": "Asked for the preferred output format", "scope": "thread"}),
+            ToolCall(id="call_1", name="recall_memory", arguments={"query": "preferred_format", "scope": "user"}),
+            ToolCall(id="call_2", name="persist_memory", arguments={"key": "last_question", "content": "Asked for the preferred output format", "scope": "thread"}),
         ]),
         ModelResponse(content="Your preferred output format is bullet points with LaTeX math."),
     ))

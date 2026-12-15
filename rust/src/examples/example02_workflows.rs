@@ -13,14 +13,14 @@ use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex};
 
 use ish_harness::{
-    Condition, ConditionCompare, ConditionCompareOp, ConditionalBranch, DurableWorkflow,
-    DurableWorkflowOptions, IshClient, Json, PersistenceCreateRequest,
-    PersistenceOpenConnectorRequest, PersistenceOpenConnectorRequestMode, StorageHandler,
-    ToolHandler, WorkflowGraph, WorkflowGraphAddConditionalRequest, WorkflowGraphAddEdgeRequest,
-    WorkflowGraphAddNodeRequest, WorkflowGraphAddNodeRequestNode,
-    WorkflowGraphAddNodeRequestNodeKind, WorkflowGraphAddParallelRequest,
-    WorkflowGraphBuildRequest, WorkflowGraphBuilder, WorkflowGraphCreateRequest,
-    WorkflowGraphRunRequest, WorkflowGraphSetReducerRequest, WorkflowGraphSetReducerRequestReducer,
+    Cancellation, CompareOperator, Condition, ConditionCompare, ConditionalBranch, DurableWorkflow,
+    DurableWorkflowOptions, GraphNode, IshClient, NodeKind, PersistenceCreateRequest,
+    PersistenceOpenConnectorRequest, StateReducer, StorageDelete, StorageGet, StorageHandler,
+    StoragePut, StoragePutIf, StorageQuery, StorageRecord, StorageRequest, ToolHandler, WalMode,
+    WorkflowGraph, WorkflowGraphAddConditionalRequest, WorkflowGraphAddEdgeRequest,
+    WorkflowGraphAddNodeRequest, WorkflowGraphAddParallelRequest, WorkflowGraphBuildRequest,
+    WorkflowGraphBuilder, WorkflowGraphCreateRequest, WorkflowGraphRunRequest,
+    WorkflowGraphSetReducerRequest,
 };
 use serde_json::{json, Value};
 
@@ -31,7 +31,7 @@ static ENRICH_PROFILE: AtomicUsize = AtomicUsize::new(0);
 static GENERATE_REPORT: AtomicUsize = AtomicUsize::new(0);
 
 /// The workflow state merged with the members a step adds.
-fn merged(state: Json, additions: Json) -> Json {
+fn merged(state: Value, additions: Value) -> Value {
     let mut state = state;
     if let (Some(target), Some(extra)) = (state.as_object_mut(), additions.as_object()) {
         for (key, value) in extra {
@@ -44,9 +44,9 @@ fn merged(state: Json, additions: Json) -> Json {
 // Step handlers receive the step name and the workflow state and return the next state.
 fn fetch_user(
     _name: String,
-    state: Json,
-    _cancel: ish_harness::CancellationToken,
-) -> Result<Json, ish_harness::Error> {
+    state: Value,
+    _cancel: Option<&Cancellation>,
+) -> Result<Value, ish_harness::Error> {
     FETCH_USER.fetch_add(1, AtomicOrdering::SeqCst);
     Ok(merged(
         state,
@@ -56,9 +56,9 @@ fn fetch_user(
 
 fn enrich_profile(
     _name: String,
-    state: Json,
-    _cancel: ish_harness::CancellationToken,
-) -> Result<Json, ish_harness::Error> {
+    state: Value,
+    _cancel: Option<&Cancellation>,
+) -> Result<Value, ish_harness::Error> {
     ENRICH_PROFILE.fetch_add(1, AtomicOrdering::SeqCst);
     Ok(merged(
         state,
@@ -68,9 +68,9 @@ fn enrich_profile(
 
 fn generate_report(
     _name: String,
-    state: Json,
-    _cancel: ish_harness::CancellationToken,
-) -> Result<Json, ish_harness::Error> {
+    state: Value,
+    _cancel: Option<&Cancellation>,
+) -> Result<Value, ish_harness::Error> {
     GENERATE_REPORT.fetch_add(1, AtomicOrdering::SeqCst);
     let projects: Vec<&str> = state["projects"]
         .as_array()
@@ -89,76 +89,107 @@ fn generate_report(
 /// Example host storage adapter; Rust retains WAL and workflow semantics.
 #[derive(Default)]
 struct MemoryConnector {
-    rows: Mutex<BTreeMap<(String, String), BTreeMap<String, Json>>>,
+    rows: Mutex<BTreeMap<(String, String), StorageRecord>>,
 }
 
-fn order(left: Option<&Json>, right: Option<&Json>) -> Ordering {
+/// The record's members by name: its revision plus the members Rust does not model.
+fn fields(record: &StorageRecord) -> BTreeMap<String, Value> {
+    let mut fields = record.extra.clone();
+    fields.insert("revision".into(), json!(record.revision));
+    fields
+}
+
+fn order(left: Option<&Value>, right: Option<&Value>) -> Ordering {
     match (left, right) {
-        (Some(Json::Number(a)), Some(Json::Number(b))) => a
+        (Some(Value::Number(a)), Some(Value::Number(b))) => a
             .as_f64()
             .partial_cmp(&b.as_f64())
             .unwrap_or(Ordering::Equal),
-        (Some(Json::String(a)), Some(Json::String(b))) => a.cmp(b),
-        (None, Some(_)) | (Some(Json::Null), Some(_)) => Ordering::Greater,
-        (Some(_), None) | (Some(_), Some(Json::Null)) => Ordering::Less,
+        (Some(Value::String(a)), Some(Value::String(b))) => a.cmp(b),
+        (None, Some(_)) | (Some(Value::Null), Some(_)) => Ordering::Greater,
+        (Some(_), None) | (Some(_), Some(Value::Null)) => Ordering::Less,
         _ => Ordering::Equal,
     }
 }
 
 impl MemoryConnector {
-    fn handle(&self, request: ish_harness::StorageRequest) -> Result<Json, ish_harness::Error> {
-        // Dispatch on the request's op string: get, put, put_if, query or delete. The request
-        // variants of get and delete have identical shapes, so the op is the only discriminator.
-        let request = serde_json::to_value(&request).unwrap_or(Json::Null);
-        let text = |name: &str| request[name].as_str().unwrap_or("").to_string();
-        let slot = (text("collection"), text("key"));
-        let record = || -> BTreeMap<String, Json> {
-            request["record"]
-                .as_object()
-                .map(|map| map.clone().into_iter().collect())
-                .unwrap_or_default()
-        };
+    fn handle(&self, request: StorageRequest) -> Result<Value, ish_harness::Error> {
         let mut rows = self.rows.lock().unwrap();
-        match request["op"].as_str().unwrap_or("") {
-            "get" => Ok(rows.get(&slot).map_or(Json::Null, |row| json!(row))),
-            "put" => {
-                rows.insert(slot, record());
-                Ok(Json::Null)
+        let slot = |collection: &Option<String>, key: &Option<String>| {
+            (
+                collection.clone().unwrap_or_default(),
+                key.clone().unwrap_or_default(),
+            )
+        };
+        match request {
+            StorageRequest::StorageGet(StorageGet {
+                collection, key, ..
+            }) => Ok(rows
+                .get(&slot(&collection, &key))
+                .map_or(Value::Null, |row| json!(row))),
+            StorageRequest::StoragePut(StoragePut {
+                collection,
+                key,
+                record,
+                ..
+            }) => {
+                rows.insert(slot(&collection, &key), record.unwrap_or_default());
+                Ok(Value::Null)
             }
-            "put_if" => {
-                let revision = rows.get(&slot).and_then(|row| row.get("revision")).cloned();
-                if revision.unwrap_or(Json::Null) != request["expected_revision"] {
+            StorageRequest::StoragePutIf(StoragePutIf {
+                collection,
+                key,
+                record,
+                expected_revision,
+                ..
+            }) => {
+                let slot = slot(&collection, &key);
+                if rows.get(&slot).and_then(|row| row.revision) != expected_revision {
                     return Ok(json!(false));
                 }
-                rows.insert(slot, record());
+                rows.insert(slot, record.unwrap_or_default());
                 Ok(json!(true))
             }
-            "query" => {
-                let filters = request["filters"].as_object().cloned().unwrap_or_default();
-                let mut found: Vec<&BTreeMap<String, Json>> = rows
+            StorageRequest::StorageQuery(StorageQuery {
+                collection,
+                filters,
+                order_by,
+                descending,
+                limit,
+                ..
+            }) => {
+                let collection = collection.unwrap_or_default();
+                let filters = filters
+                    .as_ref()
+                    .and_then(Value::as_object)
+                    .cloned()
+                    .unwrap_or_default();
+                let mut found: Vec<&StorageRecord> = rows
                     .iter()
                     .filter(|((name, _), row)| {
-                        *name == slot.0
+                        *name == collection
                             && filters
                                 .iter()
-                                .all(|(key, value)| row.get(key) == Some(value))
+                                .all(|(key, value)| fields(row).get(key) == Some(value))
                     })
                     .map(|(_, row)| row)
                     .collect();
-                if let Some(field) = request["order_by"].as_str() {
-                    found.sort_by(|a, b| order(a.get(field), b.get(field)));
-                    if request["descending"].as_bool().unwrap_or(false) {
+                if let Some(field) = order_by.filter(|field| !field.is_empty()) {
+                    found.sort_by(|a, b| order(fields(a).get(&field), fields(b).get(&field)));
+                    if descending.unwrap_or(false) {
                         found.reverse();
                     }
                 }
-                if let Some(limit) = request["limit"].as_u64() {
-                    found.truncate(limit as usize);
+                if let Some(limit) = limit {
+                    found.truncate(limit.max(0) as usize);
                 }
                 Ok(json!(found))
             }
-            "delete" => Ok(json!(rows.remove(&slot).is_some())),
-            _ => Err(ish_harness::Error::new(
-                format!("unsupported storage request: {request}"),
+            StorageRequest::StorageDelete(StorageDelete {
+                collection, key, ..
+            }) => Ok(json!(rows.remove(&slot(&collection, &key)).is_some())),
+            other => Err(ish_harness::Error::new(
+                format!("unsupported storage request: {other:?}"),
                 None,
                 None,
                 None,
@@ -167,8 +198,8 @@ impl MemoryConnector {
     }
 }
 
-fn node(id: &str, kind: WorkflowGraphAddNodeRequestNodeKind) -> WorkflowGraphAddNodeRequestNode {
-    WorkflowGraphAddNodeRequestNode {
+fn node(id: &str, kind: NodeKind) -> GraphNode {
+    GraphNode {
         id: Some(id.into()),
         kind: Some(kind),
         handler: Some(id.into()),
@@ -179,9 +210,9 @@ fn node(id: &str, kind: WorkflowGraphAddNodeRequestNodeKind) -> WorkflowGraphAdd
 fn add_step(
     builder: &WorkflowGraphBuilder,
     id: &str,
-    options: impl FnOnce(&mut WorkflowGraphAddNodeRequestNode),
+    options: impl FnOnce(&mut GraphNode),
 ) -> Result<(), ish_harness::Error> {
-    let mut step = node(id, WorkflowGraphAddNodeRequestNodeKind::STEP);
+    let mut step = node(id, NodeKind::STEP);
     options(&mut step);
     builder.add_node(WorkflowGraphAddNodeRequest {
         node: Some(step),
@@ -215,7 +246,7 @@ fn counts() -> String {
 /// The graph the builder produced, as the typed graph a run takes.
 fn graph_of(builder: &WorkflowGraphBuilder) -> Result<WorkflowGraph, Box<dyn Error>> {
     let built = builder.build(WorkflowGraphBuildRequest::default())?;
-    Ok(serde_json::from_value(json!(built.graph))?)
+    Ok(built.graph.ok_or("the builder returned no graph")?)
 }
 
 fn run_onboarding(client: &IshClient, directory: &std::path::Path) -> Result<(), Box<dyn Error>> {
@@ -267,13 +298,17 @@ fn run_onboarding(client: &IshClient, directory: &std::path::Path) -> Result<(),
         let run1 = workflow.run_graph(request(), handlers.clone(), None, None)?;
         println!(
             "Run 1 report: {}",
-            run1.state["report"].as_str().unwrap_or("")
+            run1.state.unwrap_or_default()["report"]
+                .as_str()
+                .unwrap_or("")
         );
         println!("Step invocations after run 1: {}", counts());
         let run2 = workflow.run_graph(request(), handlers.clone(), None, None)?;
         println!(
             "Run 2 report: {}",
-            run2.state["report"].as_str().unwrap_or("")
+            run2.state.unwrap_or_default()["report"]
+                .as_str()
+                .unwrap_or("")
         );
         println!("Step invocations after replay: {}", counts());
         Ok(())
@@ -287,7 +322,7 @@ fn run_control_flow_example(client: &IshClient) -> Result<(), Box<dyn Error>> {
     let connector = Arc::new(MemoryConnector::default());
     let store = client.open_persistence_connector(
         PersistenceOpenConnectorRequest {
-            mode: Some(PersistenceOpenConnectorRequestMode::MEMORY),
+            mode: Some(WalMode::MEMORY),
             ..Default::default()
         },
         StorageHandler::blocking(move |request, _cancel| connector.handle(request)),
@@ -295,7 +330,7 @@ fn run_control_flow_example(client: &IshClient) -> Result<(), Box<dyn Error>> {
     )?;
     let calls = Arc::new(AtomicUsize::new(0));
 
-    let step = |compute: fn(&Json) -> Json| {
+    let step = |compute: fn(&Value) -> Value| {
         let calls = calls.clone();
         ToolHandler::blocking(move |_name, state, _cancel| {
             calls.fetch_add(1, AtomicOrdering::SeqCst);
@@ -333,7 +368,7 @@ fn run_control_flow_example(client: &IshClient) -> Result<(), Box<dyn Error>> {
     add_step(&builder, "left", |_| {})?;
     add_step(&builder, "right", |_| {})?;
     add_step(&builder, "join", |node| node.join = Some(true))?;
-    let mut map = node("map", WorkflowGraphAddNodeRequestNodeKind::MAP_FAN_OUT);
+    let mut map = node("map", NodeKind::MAP_FAN_OUT);
     map.items_path = Some("items".into());
     map.output_key = Some("mapped".into());
     map.max_concurrency = Some(2);
@@ -356,8 +391,8 @@ fn run_control_flow_example(client: &IshClient) -> Result<(), Box<dyn Error>> {
     builder.add_conditional(WorkflowGraphAddConditionalRequest {
         from: Some("verify".into()),
         branches: Some(vec![ConditionalBranch {
-            when: Some(Condition::Compare(ConditionCompare {
-                op: Some(ConditionCompareOp::LT),
+            when: Some(Condition::ConditionCompare(ConditionCompare {
+                op: Some(CompareOperator::LT),
                 path: Some("score".into()),
                 value: Some(json!(1.0)),
             })),
@@ -368,12 +403,12 @@ fn run_control_flow_example(client: &IshClient) -> Result<(), Box<dyn Error>> {
     })?;
     builder.set_reducer(WorkflowGraphSetReducerRequest {
         field: Some("ordered".into()),
-        reducer: Some(WorkflowGraphSetReducerRequestReducer::APPEND),
+        reducer: Some(StateReducer::APPEND),
         ..Default::default()
     })?;
     builder.set_reducer(WorkflowGraphSetReducerRequest {
         field: Some("sum".into()),
-        reducer: Some(WorkflowGraphSetReducerRequestReducer::SUM),
+        reducer: Some(StateReducer::SUM),
         ..Default::default()
     })?;
     let graph = graph_of(&builder)?;
@@ -394,11 +429,15 @@ fn run_control_flow_example(client: &IshClient) -> Result<(), Box<dyn Error>> {
     let first = workflow.run_graph(request(), handlers.clone(), None, None)?;
     let calls_after_first = calls.load(AtomicOrdering::SeqCst);
     let replay = workflow.run_graph(request(), handlers.clone(), None, None)?;
-    assert_eq!(first.state["mapped"], json!(["a", "b", "c"]));
-    assert_eq!(first.state["ordered"], json!(["left", "right"]));
-    assert_eq!(first.state["score"].as_f64(), Some(1.0));
-    assert!(replay.state == first.state && calls.load(AtomicOrdering::SeqCst) == calls_after_first);
-    println!("Connector-backed run: {}", canonical(&first.state));
+    let (first_state, replay_state) = (
+        first.state.unwrap_or_default(),
+        replay.state.unwrap_or_default(),
+    );
+    assert_eq!(first_state["mapped"], json!(["a", "b", "c"]));
+    assert_eq!(first_state["ordered"], json!(["left", "right"]));
+    assert_eq!(first_state["score"].as_f64(), Some(1.0));
+    assert!(replay_state == first_state && calls.load(AtomicOrdering::SeqCst) == calls_after_first);
+    println!("Connector-backed run: {}", canonical(&first_state));
     println!(
         "Replay callback additions: {}",
         calls.load(AtomicOrdering::SeqCst) - calls_after_first

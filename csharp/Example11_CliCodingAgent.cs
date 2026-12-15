@@ -31,14 +31,14 @@ public static class Example11_CliCodingAgent
                 AgentName = "cli_coding_agent",
                 SystemPrompt = "You are a coding agent. Follow the workspace guidelines and verify every fix.",
                 UserPrompt = "Fix the bug in math.py.",
-                Tools = Descriptors((await sandbox.AgentToolsAsync(new SandboxToolsRequest())).Tools),
+                Tools = (await sandbox.AgentToolsAsync(new SandboxToolsRequest())).Tools,
             };
             var handlers = new AgentHandlers
             {
                 Model = Scripted(
-                    Calls(Call("read_file", new { path = "AGENTS.md" })),
-                    Calls(Call("edit_file", new { path = "math.py", target = "return a - b", replacement = "return a + b" })),
-                    Calls(Call("read_file", new { path = "math.py" })),
+                    Calls(Call("call_1", "read_file", new { path = "AGENTS.md" })),
+                    Calls(Call("call_2", "edit_file", new { path = "math.py", target = "return a - b", replacement = "return a + b" })),
+                    Calls(Call("call_3", "read_file", new { path = "math.py" })),
                     Reply("Fixed add() in math.py and verified the change.")),
             };
             var result = await client.AgentRunAsync(request, handlers);

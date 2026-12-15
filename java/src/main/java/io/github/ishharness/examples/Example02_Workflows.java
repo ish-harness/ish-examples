@@ -9,17 +9,17 @@ import io.github.ishharness.Cancellation;
 import io.github.ishharness.ClientOptions;
 import io.github.ishharness.Condition;
 import io.github.ishharness.ConditionCompare;
-import io.github.ishharness.ConditionCompareOp;
+import io.github.ishharness.CompareOperator;
 import io.github.ishharness.ConditionalBranch;
 import io.github.ishharness.ConditionalEdges;
 import io.github.ishharness.DurableWorkflow;
 import io.github.ishharness.DurableWorkflowOptions;
 import io.github.ishharness.GraphNode;
-import io.github.ishharness.GraphNodeKind;
+import io.github.ishharness.NodeKind;
 import io.github.ishharness.IshClient;
 import io.github.ishharness.PersistenceCreateRequest;
 import io.github.ishharness.PersistenceOpenConnectorRequest;
-import io.github.ishharness.PersistenceOpenConnectorRequestMode;
+import io.github.ishharness.WalMode;
 import io.github.ishharness.PersistenceStore;
 import io.github.ishharness.StateReducer;
 import io.github.ishharness.StorageDelete;
@@ -28,21 +28,22 @@ import io.github.ishharness.StorageHandler;
 import io.github.ishharness.StoragePut;
 import io.github.ishharness.StoragePutIf;
 import io.github.ishharness.StorageQuery;
+import io.github.ishharness.StorageRecord;
 import io.github.ishharness.StorageRequest;
 import io.github.ishharness.ToolHandler;
 import io.github.ishharness.WorkflowGraph;
 import io.github.ishharness.WorkflowGraphAddConditionalRequest;
 import io.github.ishharness.WorkflowGraphAddEdgeRequest;
 import io.github.ishharness.WorkflowGraphAddNodeRequest;
-import io.github.ishharness.WorkflowGraphAddNodeRequestNode;
-import io.github.ishharness.WorkflowGraphAddNodeRequestNodeKind;
+import io.github.ishharness.GraphNode;
+import io.github.ishharness.NodeKind;
 import io.github.ishharness.WorkflowGraphAddParallelRequest;
 import io.github.ishharness.WorkflowGraphBuildRequest;
 import io.github.ishharness.WorkflowGraphBuilder;
 import io.github.ishharness.WorkflowGraphCreateRequest;
 import io.github.ishharness.WorkflowGraphRunRequest;
 import io.github.ishharness.WorkflowGraphSetReducerRequest;
-import io.github.ishharness.WorkflowGraphSetReducerRequestReducer;
+import io.github.ishharness.StateReducer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -104,7 +105,7 @@ public final class Example02_Workflows {
 
     /** Example host storage adapter; Rust retains WAL and workflow semantics. */
     private static final class MemoryConnector {
-        private final Map<String, Map<String, JsonNode>> rows = new LinkedHashMap<>();
+        private final Map<String, StorageRecord> rows = new LinkedHashMap<>();
 
         private static String rowKey(String collection, String key) {
             return collection + "\u0000" + key;
@@ -114,63 +115,55 @@ public final class Example02_Workflows {
             return rowKey.substring(0, rowKey.indexOf('\u0000'));
         }
 
+        /** The record's members by name: its revision plus the members Rust does not model. */
+        private static Map<String, JsonNode> fields(StorageRecord record) {
+            Map<String, JsonNode> fields = new HashMap<>();
+            if (record.getExtra() != null) fields.putAll(record.getExtra());
+            if (record.getRevision() != null) fields.put("revision", node(record.getRevision()));
+            return fields;
+        }
+
         synchronized JsonNode handle(StorageRequest request, Cancellation cancel) {
-            // Dispatch on the request's op string: get, put, put_if, query or delete. The union decodes
-            // a delete request as the same shape as a get, so the op, not the type, tells them apart.
-            String op = switch (request) {
-                case StorageGet r -> r.op().orElse("");
-                case StoragePut r -> r.op().orElse("");
-                case StoragePutIf r -> r.op().orElse("");
-                case StorageQuery r -> r.op().orElse("");
-                case StorageDelete r -> r.op().orElse("");
-                default -> throw new IllegalArgumentException("unsupported storage request: " + request);
-            };
-            switch (op) {
-                case "get" -> {
-                    var r = (StorageGet) request;
-                    Map<String, JsonNode> row = rows.get(rowKey(r.collection().orElseThrow(), r.key().orElseThrow()));
+            // Dispatch on the request type (its op is get, put, put_if, query or delete).
+            switch (request) {
+                case StorageGet r -> {
+                    StorageRecord row = rows.get(rowKey(r.getCollection(), r.getKey()));
                     return row == null ? NullNode.instance : node(row);
                 }
-                case "put" -> {
-                    var r = (StoragePut) request;
-                    rows.put(rowKey(r.collection().orElseThrow(), r.key().orElseThrow()), new HashMap<>(r.record().orElseThrow()));
+                case StoragePut r -> {
+                    rows.put(rowKey(r.getCollection(), r.getKey()), r.getRecord());
                     return NullNode.instance;
                 }
-                case "put_if" -> {
-                    var r = (StoragePutIf) request;
-                    String id = rowKey(r.collection().orElseThrow(), r.key().orElseThrow());
-                    Map<String, JsonNode> current = rows.get(id);
-                    Long revision = current != null && current.get("revision") != null && !current.get("revision").isNull()
-                        ? current.get("revision").asLong() : null;
-                    if (!Objects.equals(revision, r.expectedRevision().orElse(null))) {
+                case StoragePutIf r -> {
+                    String id = rowKey(r.getCollection(), r.getKey());
+                    StorageRecord current = rows.get(id);
+                    Long revision = current == null ? null : current.getRevision();
+                    if (!Objects.equals(revision, r.getExpectedRevision())) {
                         return node(false);
                     }
-                    rows.put(id, new HashMap<>(r.record().orElseThrow()));
+                    rows.put(id, r.getRecord());
                     return node(true);
                 }
-                case "query" -> {
-                    var r = (StorageQuery) request;
-                    Map<String, JsonNode> filters = r.filters().orElse(Map.of());
-                    List<Map<String, JsonNode>> found = new ArrayList<>();
+                case StorageQuery r -> {
+                    List<StorageRecord> found = new ArrayList<>();
                     rows.forEach((id, row) -> {
-                        if (collectionOf(id).equals(r.collection().orElseThrow())
-                            && filters.entrySet().stream().allMatch(f -> f.getValue().equals(row.getOrDefault(f.getKey(), NullNode.instance)))) {
+                        Map<String, JsonNode> fields = fields(row);
+                        if (collectionOf(id).equals(r.getCollection())
+                            && r.getFilters().properties().stream().allMatch(f -> f.getValue().equals(fields.getOrDefault(f.getKey(), NullNode.instance)))) {
                             found.add(row);
                         }
                     });
-                    r.orderBy().ifPresent(field -> {
-                        Comparator<Map<String, JsonNode>> order = Comparator
-                            .comparing((Map<String, JsonNode> row) -> row.get(field) == null || row.get(field).isNull())
-                            .thenComparing((a, b) -> compare(a.get(field), b.get(field)));
-                        found.sort(r.descending().orElse(false) ? order.reversed() : order);
-                    });
-                    List<Map<String, JsonNode>> limited = r.limit().isPresent()
-                        ? found.subList(0, (int) Math.min(found.size(), r.limit().get())) : found;
-                    return node(limited);
+                    if (r.getOrderBy() != null) {
+                        String field = r.getOrderBy();
+                        Comparator<StorageRecord> order = Comparator
+                            .comparing((StorageRecord row) -> fields(row).get(field) == null || fields(row).get(field).isNull())
+                            .thenComparing((a, b) -> compare(fields(a).get(field), fields(b).get(field)));
+                        found.sort(Boolean.TRUE.equals(r.getDescending()) ? order.reversed() : order);
+                    }
+                    return node(r.getLimit() != null ? found.subList(0, (int) Math.min(found.size(), r.getLimit())) : found);
                 }
-                case "delete" -> {
-                    var r = (StorageGet) request;
-                    return node(rows.remove(rowKey(r.collection().orElseThrow(), r.key().orElseThrow())) != null);
+                case StorageDelete r -> {
+                    return node(rows.remove(rowKey(r.getCollection(), r.getKey())) != null);
                 }
                 default -> throw new IllegalArgumentException("unsupported storage request: " + request);
             }
@@ -183,9 +176,8 @@ public final class Example02_Workflows {
     }
 
     private static void addStep(WorkflowGraphBuilder builder, String nodeId, Boolean join, Long maxVisits) {
-        builder.addNode(new WorkflowGraphAddNodeRequest().withNode(new WorkflowGraphAddNodeRequestNode()
-            .withId(nodeId).withKind(WorkflowGraphAddNodeRequestNodeKind.STEP).withHandler(nodeId)
-            .withJoin(join).withMaxVisits(maxVisits)));
+        builder.addNode(new WorkflowGraphAddNodeRequest().withNode(new GraphNode().withId(nodeId).withHandler(nodeId)
+            .withKind(NodeKind.STEP).withJoin(join).withMaxVisits(maxVisits)));
     }
 
     private static void addEdge(WorkflowGraphBuilder builder, String source, String target) {
@@ -198,63 +190,6 @@ public final class Example02_Workflows {
         return String.join(" ", parts);
     }
 
-    /**
-     * The built graph comes back as a JSON object and the run request takes it typed. The SDK exposes
-     * no public decoder for its typed members, so this example maps the members it uses.
-     */
-    private static WorkflowGraph graph(Map<String, JsonNode> built) {
-        List<GraphNode> nodes = new ArrayList<>();
-        built.get("nodes").forEach(item -> {
-            GraphNode next = new GraphNode()
-                .withId(item.get("id").asText())
-                .withKind(new GraphNodeKind(item.get("kind").asText()))
-                .withHandler(item.get("handler").asText());
-            if (item.has("join")) next = next.withJoin(item.get("join").asBoolean());
-            if (item.has("max_visits")) next = next.withMaxVisits(item.get("max_visits").asLong());
-            if (item.has("items_path")) next = next.withItemsPath(item.get("items_path").asText());
-            if (item.has("output_key")) next = next.withOutputKey(item.get("output_key").asText());
-            if (item.has("max_concurrency")) next = next.withMaxConcurrency(item.get("max_concurrency").asLong());
-            nodes.add(next);
-        });
-        Function<JsonNode, Map<String, List<String>>> lists = object -> {
-            Map<String, List<String>> out = new LinkedHashMap<>();
-            object.fields().forEachRemaining(e -> {
-                List<String> targets = new ArrayList<>();
-                e.getValue().forEach(target -> targets.add(target.asText()));
-                out.put(e.getKey(), targets);
-            });
-            return out;
-        };
-        WorkflowGraph result = new WorkflowGraph()
-            .withEntry(built.get("entry").asText())
-            .withNodes(nodes)
-            .withEdges(lists.apply(built.get("edges")));
-        if (built.containsKey("max_steps")) result = result.withMaxSteps(built.get("max_steps").asLong());
-        if (built.containsKey("parallel_edges")) result = result.withParallelEdges(lists.apply(built.get("parallel_edges")));
-        if (built.containsKey("conditional_edges")) {
-            Map<String, ConditionalEdges> conditional = new LinkedHashMap<>();
-            built.get("conditional_edges").fields().forEachRemaining(e -> {
-                List<ConditionalBranch> branches = new ArrayList<>();
-                e.getValue().get("branches").forEach(branch -> {
-                    JsonNode when = branch.get("when");
-                    Condition condition = new ConditionCompare()
-                        .withOp(new ConditionCompareOp(when.get("op").asText()))
-                        .withPath(when.get("path").asText())
-                        .withValue(when.get("value"));
-                    branches.add(new ConditionalBranch().withWhen(condition).withTo(branch.get("to").asText()));
-                });
-                conditional.put(e.getKey(), new ConditionalEdges().withBranches(branches).withDefault(e.getValue().get("default").asText()));
-            });
-            result = result.withConditionalEdges(conditional);
-        }
-        if (built.containsKey("reducers")) {
-            Map<String, StateReducer> reducers = new LinkedHashMap<>();
-            built.get("reducers").fields().forEachRemaining(e -> reducers.put(e.getKey(), new StateReducer(e.getValue().asText())));
-            result = result.withReducers(reducers);
-        }
-        return result;
-    }
-
     private static void runOnboarding(IshClient client, Path directory) {
         // Rust runs the steps in order, feeding each output into the next step.
         WorkflowGraph graph;
@@ -265,7 +200,7 @@ public final class Example02_Workflows {
             addEdge(builder, "fetch_user", "enrich_profile");
             addEdge(builder, "enrich_profile", "generate_report");
             addEdge(builder, "generate_report", "END");
-            graph = graph(builder.build(new WorkflowGraphBuildRequest()).graph());
+            graph = builder.build(new WorkflowGraphBuildRequest()).getGraph();
         }
 
         Map<String, ToolHandler> handlers = Map.of(
@@ -277,11 +212,11 @@ public final class Example02_Workflows {
             new DurableWorkflowOptions().withWorkflowId("wf_onboarding_ada_001"))) {
             System.out.println("PART 1: Durable onboarding pipeline with step memoization");
             var request = new WorkflowGraphRunRequest().withGraph(graph).withInitialState(node(Map.of("user_id", "usr_ada")));
-            var run1 = workflow.runGraph(request, handlers, null);
-            System.out.println("Run 1 report: " + run1.state().get("report").asText());
+            var run1 = workflow.runGraph(request, handlers);
+            System.out.println("Run 1 report: " + run1.getState().get("report").asText());
             System.out.println("Step invocations after run 1: " + counts());
-            var run2 = workflow.runGraph(request, handlers, null);
-            System.out.println("Run 2 report: " + run2.state().get("report").asText());
+            var run2 = workflow.runGraph(request, handlers);
+            System.out.println("Run 2 report: " + run2.getState().get("report").asText());
             System.out.println("Step invocations after replay: " + counts());
         }
     }
@@ -307,8 +242,8 @@ public final class Example02_Workflows {
             addStep(builder, "left", null, null);
             addStep(builder, "right", null, null);
             addStep(builder, "join", true, null);
-            builder.addNode(new WorkflowGraphAddNodeRequest().withNode(new WorkflowGraphAddNodeRequestNode()
-                .withId("map").withKind(WorkflowGraphAddNodeRequestNodeKind.MAP_FAN_OUT).withHandler("map")
+            builder.addNode(new WorkflowGraphAddNodeRequest().withNode(new GraphNode().withId("map").withHandler("map")
+                .withKind(NodeKind.MAP_FAN_OUT)
                 .withItemsPath("items").withOutputKey("mapped").withMaxConcurrency(2L)));
             addStep(builder, "draft", null, 4L);
             addStep(builder, "verify", null, null);
@@ -321,29 +256,29 @@ public final class Example02_Workflows {
             builder.addConditional(new WorkflowGraphAddConditionalRequest()
                 .withFrom("verify")
                 .withBranches(List.of(new ConditionalBranch()
-                    .withWhen(new ConditionCompare().withOp(ConditionCompareOp.LT).withPath("score").withValue(node(1.0)))
+                    .withWhen(new ConditionCompare().withOp(CompareOperator.LT).withPath("score").withValue(node(1.0)))
                     .withTo("draft")))
-                .withDefault("END"));
-            builder.setReducer(new WorkflowGraphSetReducerRequest().withField("ordered").withReducer(WorkflowGraphSetReducerRequestReducer.APPEND));
-            builder.setReducer(new WorkflowGraphSetReducerRequest().withField("sum").withReducer(WorkflowGraphSetReducerRequestReducer.SUM));
-            graph = graph(builder.build(new WorkflowGraphBuildRequest()).graph());
+                .withDefault_("END"));
+            builder.setReducer(new WorkflowGraphSetReducerRequest().withField("ordered").withReducer(StateReducer.APPEND));
+            builder.setReducer(new WorkflowGraphSetReducerRequest().withField("sum").withReducer(StateReducer.SUM));
+            graph = builder.build(new WorkflowGraphBuildRequest()).getGraph();
         }
 
         try (PersistenceStore store = client.openPersistenceConnector(
-                new PersistenceOpenConnectorRequest().withMode(PersistenceOpenConnectorRequestMode.MEMORY),
+                new PersistenceOpenConnectorRequest().withMode(WalMode.MEMORY),
                 StorageHandler.blocking(connector::handle));
              DurableWorkflow workflow = DurableWorkflow.borrow(client, store.handleId(),
                  new DurableWorkflowOptions().withWorkflowId("wf-control-flow-example"))) {
             var request = new WorkflowGraphRunRequest().withGraph(graph)
                 .withInitialState(node(Map.of("items", List.of("a", "b", "c"), "score", 0)));
-            var first = workflow.runGraph(request, handlers, null);
+            var first = workflow.runGraph(request, handlers);
             int callsAfterFirst = calls.size();
-            var replay = workflow.runGraph(request, handlers, null);
-            require(first.state().get("mapped").equals(node(List.of("a", "b", "c"))), "mapped");
-            require(first.state().get("ordered").equals(node(List.of("left", "right"))), "ordered");
-            require(first.state().get("score").asDouble() == 1, "score");
-            require(replay.state().equals(first.state()) && calls.size() == callsAfterFirst, "replay");
-            System.out.println("Connector-backed run: " + canonical(first.state()));
+            var replay = workflow.runGraph(request, handlers);
+            require(first.getState().get("mapped").equals(node(List.of("a", "b", "c"))), "mapped");
+            require(first.getState().get("ordered").equals(node(List.of("left", "right"))), "ordered");
+            require(first.getState().get("score").asDouble() == 1, "score");
+            require(replay.getState().equals(first.getState()) && calls.size() == callsAfterFirst, "replay");
+            System.out.println("Connector-backed run: " + canonical(first.getState()));
             System.out.println("Replay callback additions: " + (calls.size() - callsAfterFirst));
         }
     }

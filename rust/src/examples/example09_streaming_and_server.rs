@@ -13,10 +13,10 @@ use std::sync::{Arc, Mutex};
 
 use ish_harness::{
     AgentHandlers, AgentRunRequest, AgentStream, ClientOptions, HttpServerOpenRequest,
-    HttpServerOpenRequestHandlersItem, HttpServerOptions, HttpServerStartRequest,
-    HttpServerStopRequest, IshClient, Json, ToolHandler,
+    HttpServerOptions, HttpServerStartRequest, HttpServerStopRequest, IshClient, ServerHandler,
+    ToolHandler,
 };
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::helpers::{call, calls, canonical, host_tool, reply, scripted};
 
@@ -30,7 +30,7 @@ fn handlers() -> AgentHandlers {
             |_| "CPU: 18.4%, Memory: 6.2GB / 32GB, Active Goroutines/Tasks: 42".into(),
         )],
         model: Some(scripted(vec![
-            calls(vec![call("get_system_load", json!({}))]),
+            calls(vec![call("call_1", "get_system_load", json!({}))]),
             reply("CPU load is 18.4% and memory use is 6.2GB of 32GB."),
             reply("15 * 8 is 120."),
             reply("Bonjour !"),
@@ -60,15 +60,22 @@ fn demo_in_process_streaming(
     let mut token_count = 0;
     let stream = client.agent_stream(agent_request(prompt), handlers.clone(), None)?;
     while let Some(event) = stream.next()? {
-        match event["event_type"].as_str().unwrap_or("") {
+        match event.event_type.as_deref().unwrap_or("") {
             "token" => {
-                println!("   Event: token {}", event["data"].as_str().unwrap_or(""));
+                println!(
+                    "   Event: token {}",
+                    event.data.as_ref().and_then(Value::as_str).unwrap_or("")
+                );
                 token_count += 1;
             }
             kind @ ("tool_start" | "tool_end") => {
                 println!(
                     "   Event: {kind} {}",
-                    event["data"]["name"].as_str().unwrap_or("")
+                    event
+                        .data
+                        .as_ref()
+                        .and_then(|data| data["name"].as_str())
+                        .unwrap_or("")
                 );
             }
             "done" => println!("   Event: done"),
@@ -151,7 +158,7 @@ fn demo_native_http_server(
     println!("PART 2: Native Zero-Dependency HTTP & SSE Server (AgentHttpServer)");
 
     let streams: Arc<Mutex<HashMap<String, AgentStream>>> = Arc::default();
-    let request_id = |arguments: &Json| arguments["request_id"].as_str().unwrap_or("").to_string();
+    let request_id = |arguments: &Value| arguments["request_id"].as_str().unwrap_or("").to_string();
 
     // The server calls these handlers: run answers POST /run, stream/stream_next/stream_close
     // feed GET /stream one event at a time.
@@ -178,7 +185,7 @@ fn demo_native_http_server(
                 .lock()
                 .unwrap()
                 .insert(request_id(&arguments), stream);
-            Ok(Json::Null)
+            Ok(Value::Null)
         })
     };
     let stream_next = {
@@ -203,16 +210,13 @@ fn demo_native_http_server(
             if let Some(stream) = stream {
                 stream.close()?;
             }
-            Ok(Json::Null)
+            Ok(Value::Null)
         })
     };
 
     let server = client.open_http_server(
         HttpServerOpenRequest {
-            handlers: Some(vec![
-                HttpServerOpenRequestHandlersItem::RUN,
-                HttpServerOpenRequestHandlersItem::STREAM,
-            ]),
+            handlers: Some(vec![ServerHandler::RUN, ServerHandler::STREAM]),
             options: Some(HttpServerOptions {
                 host: Some("127.0.0.1".into()),
                 port: Some(0),
@@ -246,7 +250,7 @@ fn demo_native_http_server(
             "/run",
             Some(&json!({"prompt": "What is 15 * 8?"}).to_string()),
         )?;
-        let run_data: Json = serde_json::from_str(&body)?;
+        let run_data: Value = serde_json::from_str(&body)?;
         println!("2. POST /run -> Status {status}");
         println!("   Output: {}", run_data["content"].as_str().unwrap_or(""));
         println!(
@@ -272,7 +276,7 @@ fn demo_native_http_server(
                 line.strip_prefix("data:"),
                 events.last().map(String::as_str),
             ) {
-                token_text = serde_json::from_str::<Json>(data)?["data"]
+                token_text = serde_json::from_str::<Value>(data)?["data"]
                     .as_str()
                     .unwrap_or("")
                     .to_string();

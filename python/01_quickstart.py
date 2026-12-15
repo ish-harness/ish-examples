@@ -68,8 +68,8 @@ TOOLS = [
 def scripted_model() -> ModelHandler:
     replies = iter([
         ModelResponse(tool_calls=[
-            ToolCall(name="get_weather", arguments={"city": "Tokyo"}),
-            ToolCall(name="calculate_trip_cost", arguments={"days": 5, "hotel_rate": 150.0, "flight_cost": 900.0}),
+            ToolCall(id="call_1", name="get_weather", arguments={"city": "Tokyo"}),
+            ToolCall(id="call_2", name="calculate_trip_cost", arguments={"days": 5, "hotel_rate": 150.0, "flight_cost": 900.0}),
         ]),
         ModelResponse(content="Tokyo is 72°F with clear skies. The 5-day trip is about $1650.00."),
     ])

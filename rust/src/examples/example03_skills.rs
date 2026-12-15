@@ -11,14 +11,14 @@ use std::error::Error;
 
 use ish_harness::{
     AgentHandlers, AgentRunRequest, ClientOptions, HostSubagent, HostSubagentDescriptor, HostTool,
-    IshClient, Json, MemoryAgentToolsRequest, MemoryCreateRequest, MemoryGetRequest,
-    MemoryPromptRequest, MemoryStore, MemoryStoreRequest, SkillCatalog, SkillsActivateRequest,
+    IshClient, MemoryAgentToolsRequest, MemoryCreateRequest, MemoryGetRequest, MemoryPromptRequest,
+    MemoryStore, MemoryStoreRequest, SkillCatalog, SkillsActivateRequest,
     SkillsAddSearchPathRequest, SkillsCreateRequest, SkillsGetRequest, SkillsListFilesRequest,
     SkillsListRequest, SkillsPromptRequest, SkillsReadReferenceRequest, ToolHandler,
 };
-use serde_json::json;
+use serde_json::{json, Value};
 
-use super::helpers::{call, calls, descriptor, descriptors, reply, scripted};
+use super::helpers::{call, calls, descriptor, reply, scripted};
 use super::resolve_skills_dir;
 
 fn preview(text: &str, length: usize) -> String {
@@ -37,7 +37,10 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         ..Default::default()
     })?;
 
-    let loaded = registry.list(SkillsListRequest::default())?.skills;
+    let loaded = registry
+        .list(SkillsListRequest::default())?
+        .skills
+        .unwrap_or_default();
     println!("1. Discovered {} skills:", loaded.len());
     for skill in &loaded {
         println!("   - {}: {}", skill[0], skill[1]);
@@ -50,6 +53,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         registry
             .get_catalog_prompt(SkillsPromptRequest::default())?
             .prompt
+            .unwrap_or_default()
     );
 
     // 3. Level 2 Progressive Disclosure: On-demand instruction inspection
@@ -73,7 +77,8 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             skill_dir: Some(review_dir.clone()),
             subdir: Some("references".into()),
         })?
-        .files;
+        .files
+        .unwrap_or_default();
     println!(
         "4. Level 3 references for code-review: {}",
         serde_json::to_string(&refs)?
@@ -84,7 +89,8 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             skill_name: Some("code-review".into()),
             relative_path: Some(refs[0].clone()),
         })?
-        .content;
+        .content
+        .unwrap_or_default();
     println!("   {} preview:", refs[0]);
     println!("{}", preview(&checklist, 180));
     let scripts = registry
@@ -97,7 +103,8 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             ),
             subdir: Some("scripts".into()),
         })?
-        .files;
+        .files
+        .unwrap_or_default();
     println!(
         "   Level 3 scripts for data-analyst: {}",
         serde_json::to_string(&scripts)?
@@ -105,29 +112,29 @@ pub fn run() -> Result<(), Box<dyn Error>> {
 
     // 5. Compose the loaded skill with a host tool, a host subagent and scoped memory
     let static_analysis = HostTool {
-        descriptor: descriptor(
+        descriptor: Some(descriptor(
             "run_static_analysis",
             "Run AST analysis on source code.",
             json!({"type": "object", "properties": {"file_path": {"type": "string"}}, "required": ["file_path"]}),
-        ),
-        handler: ToolHandler::blocking(|_name, arguments, _cancel| {
-            Ok(Json::String(format!(
+        )),
+        handler: Some(ToolHandler::blocking(|_name, arguments, _cancel| {
+            Ok(Value::String(format!(
                 "Static analysis for {}: 0 warnings, syntax valid.",
                 arguments["file_path"].as_str().unwrap_or("")
             )))
-        }),
+        })),
     };
     let sec_analyst = HostSubagent {
-        descriptor: HostSubagentDescriptor {
+        descriptor: Some(HostSubagentDescriptor {
             name: Some("security_analyst".into()),
             description: Some("Autonomous subagent for deep security analysis.".into()),
             ..Default::default()
-        },
-        handler: ToolHandler::blocking(|_name, _arguments, _cancel| {
-            Ok(Json::String(
+        }),
+        handler: Some(ToolHandler::blocking(|_name, _arguments, _cancel| {
+            Ok(Value::String(
                 "Security audit pass: No injection or buffer vulnerabilities detected.".into(),
             ))
-        }),
+        })),
     };
 
     // MemoryStore is a Rust-backed handle: its prompt block and tool descriptors go into the request.
@@ -143,22 +150,27 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     })?;
     let memory_prompt = memory
         .get_system_prompt_block(MemoryPromptRequest::default())?
-        .prompt_block;
-    let instructions = [active_review.content, memory_prompt]
+        .prompt_block
+        .unwrap_or_default();
+    let instructions = [active_review.content.unwrap_or_default(), memory_prompt]
         .into_iter()
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join("\n\n");
-    let memory_tools = descriptors(
-        &memory
-            .agent_tools(MemoryAgentToolsRequest::default())?
-            .tools,
-    )?;
+    let memory_tools = memory
+        .agent_tools(MemoryAgentToolsRequest::default())?
+        .tools
+        .unwrap_or_default();
 
     let model = scripted(vec![
         calls(vec![
-            call("run_static_analysis", json!({"file_path": "src/main.py"})),
             call(
+                "call_1",
+                "run_static_analysis",
+                json!({"file_path": "src/main.py"}),
+            ),
+            call(
+                "call_2",
                 "task",
                 json!({"subagent_name": "security_analyst", "prompt": "Audit src/main.py"}),
             ),
@@ -184,8 +196,11 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         "5. Agent lead_reviewer composes the skill, a host tool, a host subagent and scoped memory"
     );
     let result = client.agent_run(request, handlers, None)?;
-    println!("   Assistant: {}", result.content);
-    println!("   Tool calls: {}", result.tool_calls_count);
+    println!("   Assistant: {}", result.content.unwrap_or_default());
+    println!(
+        "   Tool calls: {}",
+        result.tool_calls_count.unwrap_or_default()
+    );
     let recalled = memory
         .get(MemoryGetRequest {
             key: Some("review_policy".into()),

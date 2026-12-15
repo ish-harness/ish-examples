@@ -10,7 +10,7 @@ use ish_harness::{
 };
 use serde_json::json;
 
-use super::helpers::{call, calls, descriptors, reply, scripted};
+use super::helpers::{call, calls, reply, scripted};
 
 fn demo(client: &IshClient, workspace: &std::path::Path) -> Result<(), Box<dyn Error>> {
     std::fs::write(
@@ -35,7 +35,8 @@ fn demo(client: &IshClient, workspace: &std::path::Path) -> Result<(), Box<dyn E
                 path: Some(path.into()),
                 ..Default::default()
             })?
-            .output)
+            .output
+            .unwrap_or_default())
     };
     println!("1. Workspace AGENTS.md:");
     println!("{}", read("AGENTS.md")?);
@@ -49,26 +50,36 @@ fn demo(client: &IshClient, workspace: &std::path::Path) -> Result<(), Box<dyn E
             "You are a coding agent. Follow the workspace guidelines and verify every fix.".into(),
         ),
         user_prompt: Some("Fix the bug in math.py.".into()),
-        tools: Some(descriptors(
-            &sandbox.agent_tools(SandboxToolsRequest::default())?.tools,
-        )?),
+        tools: sandbox.agent_tools(SandboxToolsRequest::default())?.tools,
         ..Default::default()
     };
     let handlers = AgentHandlers {
         model: Some(scripted(vec![
-            calls(vec![call("read_file", json!({"path": "AGENTS.md"}))]),
             calls(vec![call(
+                "call_1",
+                "read_file",
+                json!({"path": "AGENTS.md"}),
+            )]),
+            calls(vec![call(
+                "call_2",
                 "edit_file",
                 json!({"path": "math.py", "target": "return a - b", "replacement": "return a + b"}),
             )]),
-            calls(vec![call("read_file", json!({"path": "math.py"}))]),
+            calls(vec![call(
+                "call_3",
+                "read_file",
+                json!({"path": "math.py"}),
+            )]),
             reply("Fixed add() in math.py and verified the change."),
         ])),
         ..Default::default()
     };
     let result = client.agent_run(request, handlers, None)?;
-    println!("   Assistant: {}", result.content);
-    println!("   Tool calls: {}", result.tool_calls_count);
+    println!("   Assistant: {}", result.content.unwrap_or_default());
+    println!(
+        "   Tool calls: {}",
+        result.tool_calls_count.unwrap_or_default()
+    );
 
     println!("4. Patched math.py:");
     println!("{}", read("math.py")?);

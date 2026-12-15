@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"fmt"
 
 	"github.com/ish-harness/ish-harness/sdks/go/ish"
@@ -9,7 +8,7 @@ import (
 
 func run05Subagents() error {
 	fmt.Println("=== Example 05: Isolated Subagents ===")
-	client, err := ish.OpenIshClient(ish.ClientOptions{})
+	client, err := ish.NewIshClient(ish.ClientOptions{})
 	if err != nil {
 		return err
 	}
@@ -23,7 +22,7 @@ func run05Subagents() error {
 		})
 
 	// 2. Worker subagent: its handler runs a separate agent with its own tools and model
-	marketAnalyst := func(ctx context.Context, _ string, arguments any) (any, error) {
+	marketAnalyst := ish.ToolHandler{}.Blocking(func(_ string, arguments any, _ *ish.Cancellation) (any, error) {
 		worker := ish.AgentRunRequest{
 			AgentName:    ptr("market_analyst"),
 			SystemPrompt: ptr("You analyze market trends concisely in 2 sentences."),
@@ -36,12 +35,12 @@ func run05Subagents() error {
 				reply("Semiconductors grew 14.2% YoY. Cloud AI infrastructure is the top driver."),
 			),
 		}
-		result, err := client.AgentRun(ctx, worker, workerHandlers)
+		result, err := client.AgentRun(worker, workerHandlers, nil)
 		if err != nil {
 			return nil, err
 		}
-		return result.Content, nil
-	}
+		return val(result.Content), nil
+	})
 
 	// 3. Lead agent has market_analyst as an isolated subagent primitive
 	lead := ish.AgentRunRequest{
@@ -51,8 +50,8 @@ func run05Subagents() error {
 	}
 	leadHandlers := ish.AgentHandlers{
 		HostSubagents: []ish.HostSubagent{{
-			Descriptor: ish.HostSubagentDescriptor{Name: ptr("market_analyst"), Description: ptr("Analyzes market trends for a sector.")},
-			Handler:    ish.BlockingToolHandler(marketAnalyst),
+			Descriptor: &ish.HostSubagentDescriptor{Name: ptr("market_analyst"), Description: ptr("Analyzes market trends for a sector.")},
+			Handler:    &marketAnalyst,
 		}},
 		Model: scripted(
 			callsReply(call("call_1", "task", map[string]any{"subagent_name": "market_analyst", "prompt": "Analyze the Semiconductor market."})),
@@ -61,11 +60,11 @@ func run05Subagents() error {
 	}
 
 	fmt.Printf("User: %s\n", *lead.UserPrompt)
-	res, err := client.AgentRun(context.Background(), lead, leadHandlers)
+	res, err := client.AgentRun(lead, leadHandlers, nil)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Lead Strategist Response: %s\n", res.Content)
+	fmt.Printf("Lead Strategist Response: %s\n", val(res.Content))
 	fmt.Printf("Parent conversation history turns: %d\n", len(res.History))
 	fmt.Println("Notice: Subagent tool calls and internal deliberations were isolated to the child!")
 	return nil

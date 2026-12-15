@@ -30,16 +30,16 @@ public static class Example09_StreamingAndServer
         await using var stream = await client.AgentStreamAsync(AgentRequest(prompt), handlers);
         await foreach (var streamed in stream)
         {
-            var eventType = streamed["event_type"].GetString();
+            var eventType = streamed.EventType;
             switch (eventType)
             {
                 case "token":
-                    Console.WriteLine($"   Event: token {streamed["data"].GetString()}");
+                    Console.WriteLine($"   Event: token {streamed.Data!.Value.GetString()}");
                     tokenCount++;
                     break;
                 case "tool_start":
                 case "tool_end":
-                    Console.WriteLine($"   Event: {eventType} {streamed["data"].GetProperty("name").GetString()}");
+                    Console.WriteLine($"   Event: {eventType} {streamed.Data!.Value.GetProperty("name").GetString()}");
                     break;
                 case "done":
                     Console.WriteLine("   Event: done");
@@ -57,25 +57,25 @@ public static class Example09_StreamingAndServer
 
         // The server calls these handlers: run answers POST /run, stream/stream_next/stream_close
         // feed GET /stream one event at a time.
-        JsonElement Run(string name, JsonElement arguments, System.Threading.CancellationToken cancellation)
+        JsonElement Run(string name, JsonElement arguments, Cancellation cancellation)
         {
             var result = client.AgentRun(AgentRequest(arguments.GetProperty("prompt").GetString()!), handlers);
             return JsonSerializer.SerializeToElement(new { content = result.Content, trace_id = result.TraceId });
         }
 
-        JsonElement StreamOpen(string name, JsonElement arguments, System.Threading.CancellationToken cancellation)
+        JsonElement StreamOpen(string name, JsonElement arguments, Cancellation cancellation)
         {
             streams[arguments.GetProperty("request_id").GetString()!] = client.AgentStream(AgentRequest(arguments.GetProperty("prompt").GetString()!), handlers);
             return JsonSerializer.SerializeToElement<object?>(null);
         }
 
-        JsonElement StreamNext(string name, JsonElement arguments, System.Threading.CancellationToken cancellation)
+        JsonElement StreamNext(string name, JsonElement arguments, Cancellation cancellation)
         {
             var next = streams[arguments.GetProperty("request_id").GetString()!].Next();
             return JsonSerializer.SerializeToElement(new { events = next is null ? [] : new[] { next }, done = next is null });
         }
 
-        JsonElement StreamClose(string name, JsonElement arguments, System.Threading.CancellationToken cancellation)
+        JsonElement StreamClose(string name, JsonElement arguments, Cancellation cancellation)
         {
             streams.TryRemove(arguments.GetProperty("request_id").GetString()!, out var stream);
             stream!.Close();
@@ -151,7 +151,7 @@ public static class Example09_StreamingAndServer
         {
             Tools = [getSystemLoad],
             Model = Scripted(
-                Calls(Call("get_system_load", new { })),
+                Calls(Call("call_1", "get_system_load", new { })),
                 Reply("CPU load is 18.4% and memory use is 6.2GB of 32GB."),
                 Reply("15 * 8 is 120."),
                 Reply("Bonjour !")),

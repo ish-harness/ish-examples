@@ -5,13 +5,13 @@
  * - A bounded Sandbox that prevents path traversal attacks
  * - Built-in filesystem tools: read_file, write_file, edit_file, delete, ls, glob, grep, execute
  * - An agent that drives those tools through a scripted host model
- * - In-process mathematical and data-transformation evaluation (the sandbox.eval_expression operation)
+ * - In-process mathematical and data-transformation evaluation (CodeEvaluator)
  * - Declarative permission rules (PermissionsManager; allow/deny policies with glob matching)
  */
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { IshClient, ModelHandler, PermissionsManager, Sandbox } from "ish-harness";
+import { CodeEvaluator, IshClient, ModelHandler, PermissionsManager, Sandbox } from "ish-harness";
 
 function scripted(...responses) {
   const replies = [...responses];
@@ -71,8 +71,8 @@ async function main(sandboxDir) {
   };
   const handlers = {
     model: scripted(
-      { tool_calls: [{ name: "write_file", arguments: { path: "notes.txt", content: "Written by the agent." } }] },
-      { tool_calls: [{ name: "read_file", arguments: { path: "notes.txt" } }] },
+      { tool_calls: [{ id: "call_1", name: "write_file", arguments: { path: "notes.txt", content: "Written by the agent." } }] },
+      { tool_calls: [{ id: "call_2", name: "read_file", arguments: { path: "notes.txt" } }] },
       { content: "I saved and re-read notes.txt." },
     ),
   };
@@ -82,8 +82,10 @@ async function main(sandboxDir) {
   console.log(`   notes.txt -> ${(await sandbox.readFileAsync({ path: "notes.txt" })).output}`);
 
   // 9. In-process evaluation
-  console.log("9. In-process code evaluation with sandbox.eval_expression:");
-  const evaluated = await client.sandboxEvalExpressionAsync({ code: "sum([x**2 for x in range(1, 11)])" });
+  console.log("9. In-process code evaluation with CodeEvaluator:");
+  const evaluator = new CodeEvaluator(client);
+  const evaluated = await evaluator.evalCodeAsync({ code: "sum([x**2 for x in range(1, 11)])" });
+  await evaluator.closeAsync();
   console.log(`   eval('sum([x**2 for x in range(1, 11)])') -> ${evaluated.output}`);
 
   // 10. Declarative Permission Rules
