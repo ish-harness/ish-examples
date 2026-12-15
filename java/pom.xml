@@ -10,14 +10,13 @@
     <properties>
         <maven.compiler.release>25</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <ish.lib></ish.lib>
     </properties>
 
     <dependencies>
         <dependency>
             <groupId>io.github.ish-harness</groupId>
             <artifactId>ish-harness</artifactId>
-            <version>0.1.5</version>
+            <version>0.1.6</version>
         </dependency>
     </dependencies>
 
@@ -35,7 +34,6 @@
                             <mainClass>io.github.ishharness.examples.ComprehensiveRunner</mainClass>
                             <arguments>
                                 <argument>all</argument>
-                                <argument>${ish.lib}</argument>
                             </arguments>
                         </configuration>
                     </execution>
@@ -44,7 +42,6 @@
                         <goals><goal>java</goal></goals>
                         <configuration>
                             <mainClass>io.github.ishharness.examples.Example01_Quickstart</mainClass>
-                            <arguments><argument>${ish.lib}</argument></arguments>
                         </configuration>
                     </execution>
                     <execution>
@@ -52,7 +49,6 @@
                         <goals><goal>java</goal></goals>
                         <configuration>
                             <mainClass>io.github.ishharness.examples.Example02_Workflows</mainClass>
-                            <arguments><argument>${ish.lib}</argument></arguments>
                         </configuration>
                     </execution>
                     <execution>
@@ -60,7 +56,6 @@
                         <goals><goal>java</goal></goals>
                         <configuration>
                             <mainClass>io.github.ishharness.examples.Example03_Skills</mainClass>
-                            <arguments><argument>${ish.lib}</argument></arguments>
                         </configuration>
                     </execution>
                     <execution>
@@ -68,7 +63,6 @@
                         <goals><goal>java</goal></goals>
                         <configuration>
                             <mainClass>io.github.ishharness.examples.Example04_McpTools</mainClass>
-                            <arguments><argument>${ish.lib}</argument></arguments>
                         </configuration>
                     </execution>
                     <execution>
@@ -76,7 +70,6 @@
                         <goals><goal>java</goal></goals>
                         <configuration>
                             <mainClass>io.github.ishharness.examples.Example05_Subagents</mainClass>
-                            <arguments><argument>${ish.lib}</argument></arguments>
                         </configuration>
                     </execution>
                     <execution>
@@ -84,7 +77,6 @@
                         <goals><goal>java</goal></goals>
                         <configuration>
                             <mainClass>io.github.ishharness.examples.Example06_Memory</mainClass>
-                            <arguments><argument>${ish.lib}</argument></arguments>
                         </configuration>
                     </execution>
                     <execution>
@@ -92,7 +84,6 @@
                         <goals><goal>java</goal></goals>
                         <configuration>
                             <mainClass>io.github.ishharness.examples.Example07_SandboxedFilesystem</mainClass>
-                            <arguments><argument>${ish.lib}</argument></arguments>
                         </configuration>
                     </execution>
                     <execution>
@@ -100,7 +91,6 @@
                         <goals><goal>java</goal></goals>
                         <configuration>
                             <mainClass>io.github.ishharness.examples.Example08_ApprovalGates</mainClass>
-                            <arguments><argument>${ish.lib}</argument></arguments>
                         </configuration>
                     </execution>
                     <execution>
@@ -108,7 +98,6 @@
                         <goals><goal>java</goal></goals>
                         <configuration>
                             <mainClass>io.github.ishharness.examples.Example09_StreamingAndServer</mainClass>
-                            <arguments><argument>${ish.lib}</argument></arguments>
                         </configuration>
                     </execution>
                     <execution>
@@ -116,7 +105,6 @@
                         <goals><goal>java</goal></goals>
                         <configuration>
                             <mainClass>io.github.ishharness.examples.Example10_InterceptorsAndGuardrails</mainClass>
-                            <arguments><argument>${ish.lib}</argument></arguments>
                         </configuration>
                     </execution>
                     <execution>
@@ -124,7 +112,6 @@
                         <goals><goal>java</goal></goals>
                         <configuration>
                             <mainClass>io.github.ishharness.examples.Example11_CliCodingAgent</mainClass>
-                            <arguments><argument>${ish.lib}</argument></arguments>
                         </configuration>
                     </execution>
                 </executions>

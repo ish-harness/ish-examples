@@ -1,78 +1,97 @@
+//! Example 05: Isolated Subagents.
+//!
+//! Demonstrates:
+//! - A host subagent: the lead agent hands a task to a worker that runs its own agent
+//!   (zero context pollution in the parent history)
+//! - Scripted host models for both agents, so it runs offline
 use std::error::Error;
-use std::io;
-use std::sync::Arc;
 
-use ish_harness::Agent;
+use ish_harness::{
+    AgentHandlers, AgentRunRequest, ClientOptions, HostSubagent, HostSubagentDescriptor, IshClient,
+    Json, ToolHandler,
+};
 use serde_json::json;
 
-use super::helpers::{call, calls, host_subagents, reply, scripted, FnTool};
+use super::helpers::{call, calls, host_tool, reply, scripted};
 
 pub fn run() -> Result<(), Box<dyn Error>> {
-    let runtime = tokio::runtime::Runtime::new()?;
-    runtime.block_on(async {
-        // 1. Specialized tools for subagents
-        let search_market_data = FnTool::new(
-            "search_market_data",
-            "Fetch recent trends for a market sector.",
-            json!({"type": "object", "properties": {"sector": {"type": "string"}}, "required": ["sector"]}),
-            |args| {
-                Ok(format!(
-                    "Sector {}: Growth 14.2% YoY, Top driver: Cloud AI infrastructure.",
-                    args["sector"].as_str().unwrap_or_default()
-                ))
-            },
-        );
+    println!("=== Example 05: Isolated Subagents ===");
+    let client = IshClient::open(ClientOptions::default())?;
 
-        // 2. Worker Subagents
-        let market_analyst = Arc::new(
-            Agent::builder(scripted(vec![
-                calls(vec![call("call_1", "search_market_data", json!({"sector": "Semiconductor"}))]),
+    // 1. Specialized tools for subagents
+    let search_market_data = host_tool(
+        "search_market_data",
+        "Fetch recent trends for a market sector.",
+        json!({"type": "object", "properties": {"sector": {"type": "string"}}, "required": ["sector"]}),
+        |arguments| {
+            format!(
+                "Sector {}: Growth 14.2% YoY, Top driver: Cloud AI infrastructure.",
+                arguments["sector"].as_str().unwrap_or("")
+            )
+        },
+    );
+
+    // 2. Worker subagent: its handler runs a separate agent with its own tools and model
+    let worker_client = client.clone();
+    let market_analyst =
+        ToolHandler::blocking(move |_name, arguments, _cancel| {
+            let worker = AgentRunRequest {
+                agent_name: Some("market_analyst".into()),
+                system_prompt: Some("You analyze market trends concisely in 2 sentences.".into()),
+                user_prompt: Some(arguments["prompt"].as_str().unwrap_or("").into()),
+                ..Default::default()
+            };
+            let worker_handlers =
+                AgentHandlers {
+                    tools: vec![search_market_data.clone()],
+                    model: Some(scripted(vec![
+                calls(vec![call("search_market_data", json!({"sector": "Semiconductor"}))]),
                 reply("Semiconductors grew 14.2% YoY. Cloud AI infrastructure is the top driver."),
-            ]))
-            .name("market_analyst")
-            .instructions("You analyze market trends concisely in 2 sentences.")
-            .tool(search_market_data)
-            .build()
-            .map_err(io::Error::other)?,
-        );
-        // The subagent runs its own agent and returns that run's content as the task result.
-        let handle = tokio::runtime::Handle::current();
-        let analyst = Arc::clone(&market_analyst);
-        let task_tool = host_subagents(
-            "lead_strategist",
-            vec![(
-                "market_analyst",
-                "Analyzes market trends for a sector.",
-                Box::new(move |prompt: &str| {
-                    tokio::task::block_in_place(|| handle.block_on(analyst.run(prompt.to_string())))
-                        .map(|result| result.content)
-                }),
-            )],
-        )
-        .map_err(io::Error::other)?;
+            ])),
+                    ..Default::default()
+                };
+            Ok(Json::String(
+                worker_client
+                    .agent_run(worker, worker_handlers, None)?
+                    .content,
+            ))
+        });
 
-        println!("=== Example 05: Isolated Subagents ===");
-        // Lead agent has market_analyst as an isolated subagent primitive
-        let lead = Agent::builder(scripted(vec![
+    // 3. Lead agent has market_analyst as an isolated subagent primitive
+    let prompt = "Give me an executive briefing on the Semiconductor market.";
+    let lead = AgentRunRequest {
+        agent_name: Some("lead_strategist".into()),
+        system_prompt: Some(
+            "You are a lead strategist. Delegate market research to your market_analyst subagent."
+                .into(),
+        ),
+        user_prompt: Some(prompt.into()),
+        ..Default::default()
+    };
+    let lead_handlers = AgentHandlers {
+        host_subagents: vec![HostSubagent {
+            descriptor: HostSubagentDescriptor {
+                name: Some("market_analyst".into()),
+                description: Some("Analyzes market trends for a sector.".into()),
+                ..Default::default()
+            },
+            handler: market_analyst,
+        }],
+        model: Some(scripted(vec![
             calls(vec![call(
-                "call_1",
                 "task",
                 json!({"subagent_name": "market_analyst", "prompt": "Analyze the Semiconductor market."}),
             )]),
             reply("Executive briefing: Semiconductors grew 14.2% YoY, led by Cloud AI infrastructure."),
-        ]))
-        .name("lead_strategist")
-        .instructions("You are a lead strategist. Delegate market research to your market_analyst subagent.")
-        .tool(task_tool)
-        .build()
-        .map_err(io::Error::other)?;
+        ])),
+        ..Default::default()
+    };
 
-        let prompt = "Give me an executive briefing on the Semiconductor market.";
-        println!("User: {prompt}");
-        let res = lead.run(prompt).await.map_err(io::Error::other)?;
-        println!("Lead Strategist Response: {}", res.content);
-        println!("Parent conversation history turns: {}", res.history.len());
-        println!("Notice: Subagent tool calls and internal deliberations were isolated to the child!");
-        Ok(())
-    })
+    println!("User: {prompt}");
+    let res = client.agent_run(lead, lead_handlers, None)?;
+    println!("Lead Strategist Response: {}", res.content);
+    println!("Parent conversation history turns: {}", res.history.len());
+    println!("Notice: Subagent tool calls and internal deliberations were isolated to the child!");
+    client.close()?;
+    Ok(())
 }

@@ -11,95 +11,104 @@ public static class Example07_SandboxedFilesystem
 {
     public static async Task RunAsync()
     {
-        Console.WriteLine("=== Example 07: Sandboxed Filesystem & Declarative Permissions ===");
-        using var ish = new IshClient(NativeHelper.ResolveLibraryPath());
         var directory = Directory.CreateTempSubdirectory("ish-sandbox-demo-");
-        var root = (directory.ResolveLinkTarget(true) ?? directory).FullName;
         try
         {
-            using var sandbox = new LocalSandbox(root);
-
-            // 1. Instantiate the sandbox and retrieve its 8 tools
-            var fsTools = Tool.FromDescriptors(Functions.FilesystemTools(sandbox).Tools);
-            Console.WriteLine($"1. Loaded {fsTools.Count} filesystem tools: {string.Join(", ", fsTools.Select(item => item.Name))}");
-
-            // 2. Write and Read a file
-            Console.WriteLine("2. Writing 'config.json' inside sandbox:");
-            Console.WriteLine($"   {sandbox.WriteFile("config.json", "{\"app\": \"ish-harness\", \"port\": 8080, \"debug\": true}")}");
-
-            Console.WriteLine("3. Reading 'config.json':");
-            Console.WriteLine($"   {sandbox.ReadFile("config.json")}");
-
-            // 4. Edit file using exact replacement
-            Console.WriteLine("4. Editing 'config.json' (changing port to 9090):");
-            Console.WriteLine($"   {sandbox.EditFile("config.json", "\"port\": 8080", "\"port\": 9090")}");
-
-            // 5. List directory contents
-            Console.WriteLine("5. Listing directory:");
-            Console.WriteLine($"   {sandbox.Ls(".")}");
-
-            // 6. Pattern search with glob and grep
-            Console.WriteLine("6. Searching for files with glob and grep:");
-            Console.WriteLine($"   glob(*.json) -> {sandbox.Glob("*.json")}");
-            Console.WriteLine($"   grep(9090) -> {sandbox.Grep("9090")}");
-
-            // 7. Path traversal is refused by the sandbox
-            Console.WriteLine("7. Path traversal attempt on '../../etc/passwd':");
-            try
-            {
-                sandbox.ReadFile("../../etc/passwd");
-                Console.WriteLine("   NOT BLOCKED");
-            }
-            catch (Exception)
-            {
-                Console.WriteLine("   Blocked: the sandbox refused a path outside its root.");
-            }
-
-            // 8. An agent drives the same tools through a scripted host model
-            Console.WriteLine("8. Agent using the filesystem tools:");
-            var agent = new Agent(ish, new AgentRequest
-            {
-                AgentName = "file_assistant",
-                ModelProvider = Scripted(
-                    Calls(Call("call_1", "write_file", new { path = "notes.txt", content = "Written by the agent." })),
-                    Calls(Call("call_2", "read_file", new { path = "notes.txt" })),
-                    Reply("I saved and re-read notes.txt.")),
-                Instructions = "You manage files inside the sandbox.",
-                Tools = [.. fsTools],
-            });
-            var result = await agent.RunAsync("Save a note and read it back.");
-            Console.WriteLine($"   Assistant: {result.GetProperty("content").GetString()}");
-            Console.WriteLine($"   Tool calls: {result.GetProperty("tool_calls_count").GetInt64()}");
-            Console.WriteLine($"   notes.txt -> {sandbox.ReadFile("notes.txt")}");
-
-            // 9. In-process Python evaluation
-            Console.WriteLine("9. In-process code evaluation with CodeEvaluator:");
-            var expression = "sum([x**2 for x in range(1, 11)])";
-            Console.WriteLine($"   eval_code('{expression}') -> {new CodeEvaluator(ish).EvalCode(new SandboxEvalExpressionRequest { Code = expression })}");
-
-            // 10. Declarative Permission Rules
-            Console.WriteLine("10. Testing declarative permission enforcement:");
-            using var permissions = new PermissionsManager(ish, new PermissionsCreateRequest
-            {
-                Rules =
-                [
-                    new PermissionRule { Paths = [".env*", "secrets/**"], Operations = ["*"], Mode = "deny" },
-                    new PermissionRule { Paths = ["*.json"], Operations = ["read", "write"], Mode = "allow" },
-                ],
-            });
-            foreach (var path in new[] { "config.json", ".env.secret" })
-            {
-                var allowed = permissions.Check(new PermissionsCheckRequest { Operation = "read", Path = path }).ToString().ToLowerInvariant();
-                Console.WriteLine($"   Check read on '{path}': allowed={allowed}");
-            }
-
-            // 11. Delete file
-            Console.WriteLine("11. Deleting 'config.json' inside sandbox:");
-            Console.WriteLine($"   {sandbox.Delete("config.json")}");
+            await RunSandbox(directory.FullName);
         }
         finally
         {
             directory.Delete(true);
         }
+    }
+
+    private static async Task RunSandbox(string sandboxDir)
+    {
+        Console.WriteLine("=== Example 07: Sandboxed Filesystem & Declarative Permissions ===");
+        using var client = await IshClient.OpenAsync(new ClientOptions());
+
+        // 1. Create the sandbox and retrieve its tools
+        using var sandbox = await Sandbox.CreateAsync(client, new SandboxCreateRequest { RootDir = sandboxDir });
+        var fsTools = (await sandbox.AgentToolsAsync(new SandboxToolsRequest())).Tools;
+        Console.WriteLine($"1. Loaded {fsTools.Count} filesystem tools: {string.Join(", ", fsTools.Select(item => item["name"].GetString()))}");
+
+        // 2. Write and Read a file
+        Console.WriteLine("2. Writing 'config.json' inside sandbox:");
+        var written = await sandbox.WriteFileAsync(new SandboxWriteFileRequest { Path = "config.json", Content = "{\"app\": \"ish-harness\", \"port\": 8080, \"debug\": true}" });
+        Console.WriteLine($"   {written.Output}");
+
+        Console.WriteLine("3. Reading 'config.json':");
+        Console.WriteLine($"   {(await sandbox.ReadFileAsync(new SandboxReadFileRequest { Path = "config.json" })).Output}");
+
+        // 4. Edit file using exact replacement
+        Console.WriteLine("4. Editing 'config.json' (changing port to 9090):");
+        var edited = await sandbox.EditFileAsync(new SandboxEditFileRequest { Path = "config.json", Target = "\"port\": 8080", Replacement = "\"port\": 9090" });
+        Console.WriteLine($"   {edited.Output}");
+
+        // 5. List directory contents
+        Console.WriteLine("5. Listing directory:");
+        Console.WriteLine($"   {(await sandbox.ListAsync(new SandboxLsRequest { Path = "." })).Output}");
+
+        // 6. Pattern search with glob and grep
+        Console.WriteLine("6. Searching for files with glob and grep:");
+        Console.WriteLine($"   glob(*.json) -> {(await sandbox.GlobAsync(new SandboxGlobRequest { Pattern = "*.json" })).Output}");
+        Console.WriteLine($"   grep(9090) -> {(await sandbox.GrepAsync(new SandboxGrepRequest { Query = "9090" })).Output}");
+
+        // 7. Path traversal is refused by the sandbox
+        Console.WriteLine("7. Path traversal attempt on '../../etc/passwd':");
+        try
+        {
+            await sandbox.ReadFileAsync(new SandboxReadFileRequest { Path = "../../etc/passwd" });
+            Console.WriteLine("   NOT BLOCKED");
+        }
+        catch (Exception)
+        {
+            Console.WriteLine("   Blocked: the sandbox refused a path outside its root.");
+        }
+
+        // 8. An agent drives the same tools through a scripted host model
+        Console.WriteLine("8. Agent using the filesystem tools:");
+        var request = new AgentRunRequest
+        {
+            AgentName = "file_assistant",
+            SystemPrompt = "You manage files inside the sandbox.",
+            UserPrompt = "Save a note and read it back.",
+            Tools = Descriptors(fsTools),
+        };
+        var handlers = new AgentHandlers
+        {
+            Model = Scripted(
+                Calls(Call("write_file", new { path = "notes.txt", content = "Written by the agent." })),
+                Calls(Call("read_file", new { path = "notes.txt" })),
+                Reply("I saved and re-read notes.txt.")),
+        };
+        var result = await client.AgentRunAsync(request, handlers);
+        Console.WriteLine($"   Assistant: {result.Content}");
+        Console.WriteLine($"   Tool calls: {result.ToolCallsCount}");
+        Console.WriteLine($"   notes.txt -> {(await sandbox.ReadFileAsync(new SandboxReadFileRequest { Path = "notes.txt" })).Output}");
+
+        // 9. In-process evaluation
+        Console.WriteLine("9. In-process code evaluation with sandbox.eval_expression:");
+        var evaluated = await client.SandboxEvalExpressionAsync(new SandboxEvalExpressionRequest { Code = "sum([x**2 for x in range(1, 11)])" });
+        Console.WriteLine($"   eval('sum([x**2 for x in range(1, 11)])') -> {evaluated.Output}");
+
+        // 10. Declarative Permission Rules
+        Console.WriteLine("10. Testing declarative permission enforcement:");
+        using var permissions = await PermissionsManager.CreateAsync(client, new PermissionsCreateRequest
+        {
+            Rules =
+            [
+                new PermissionRule { Paths = [".env*", "secrets/**"], Operations = ["*"], Mode = "deny" },
+                new PermissionRule { Paths = ["*.json"], Operations = ["read", "write"], Mode = "allow" },
+            ],
+        });
+        var allowed = (await permissions.ExplainAsync(new PermissionsCheckRequest { Operation = "read", Path = "config.json" })).Allowed ? "true" : "false";
+        var denied = (await permissions.ExplainAsync(new PermissionsCheckRequest { Operation = "read", Path = ".env.secret" })).Allowed ? "true" : "false";
+        Console.WriteLine($"   Check read on 'config.json': allowed={allowed}");
+        Console.WriteLine($"   Check read on '.env.secret': allowed={denied}");
+
+        // 11. Delete file
+        Console.WriteLine("11. Deleting 'config.json' inside sandbox:");
+        Console.WriteLine($"   {(await sandbox.DeleteAsync(new SandboxDeleteRequest { Path = "config.json" })).Output}");
     }
 }

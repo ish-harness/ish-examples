@@ -15,7 +15,7 @@ public static class Example10_InterceptorsAndGuardrails
     public static async Task RunAsync()
     {
         Console.WriteLine("=== Example 10: Guardrails, Metrics & Lifecycle Callbacks ===");
-        using var ish = new IshClient(NativeHelper.ResolveLibraryPath());
+        using var client = await IshClient.OpenAsync(new ClientOptions());
         var searchKnowledge = MakeTool("search_knowledge", "Find a short factual answer.",
             new { type = "object", properties = new { topic = new { type = "string" } }, required = new[] { "topic" } },
             args => $"Knowledge on {args.GetProperty("topic").GetString()}: quantum computing uses qubits.");
@@ -23,45 +23,56 @@ public static class Example10_InterceptorsAndGuardrails
             new { type = "object", properties = new { entry = new { type = "string" } }, required = new[] { "entry" } },
             args => $"Vault entry {args.GetProperty("entry").GetString()}: restricted launch codes.");
 
-        using var metrics = new MetricsInterceptor(ish);
+        using var metrics = await MetricsInterceptor.CreateAsync(client, new MetricsCreateRequest());
         var events = new List<string>();
-        var agent = new Agent(ish, new AgentRequest
+        var observer = (await metrics.ObserverAsync(new MetricsObserverRequest())).Observer;
+        var request = new AgentRunRequest
         {
             AgentName = "secure_assistant",
-            ModelProvider = Scripted(
-                Calls(Call("call_1", "search_knowledge", new { topic = "quantum computing" })),
-                Reply("Quantum computing uses qubits.")),
-            Instructions = "Answer briefly using the supplied knowledge tool.",
-            Tools = [searchKnowledge],
-            Lifecycle = request =>
+            SystemPrompt = "Answer briefly using the supplied knowledge tool.",
+            UserPrompt = "Explain quantum computing.",
+            LifecycleObservers = [observer],
+            Guardrails = new AgentRunRequestGuardrails
             {
-                events.Add(request.TryGetProperty("event", out var name) ? name.GetString()! : "updated");
-                return null;
+                ToolInput = [new AgentRunRequestGuardrailsToolInputItem { BlockedKeywords = ["secret_key", "social security"] }],
+                ToolOutput = [new AgentRunRequestGuardrailsToolOutputItem { BlockedKeywords = ["restricted"] }],
             },
-            LifecycleObservers = [metrics.Observer()],
-            Guardrails = JsonSerializer.SerializeToElement(new
+        };
+        var handlers = new AgentHandlers
+        {
+            Tools = [searchKnowledge],
+            Lifecycle = LifecycleHandler.Blocking((lifecycle, _) =>
             {
-                tool_input = new[] { new { blocked_keywords = new[] { "secret_key", "social security" } } },
-                tool_output = new[] { new { blocked_keywords = new[] { "restricted" } } },
+                lock (events) events.Add(lifecycle.Event!.Value.Value);
+                return JsonSerializer.SerializeToElement<object?>(null);
             }),
-        });
-        var result = await agent.RunAsync("Explain quantum computing.");
+            Model = Scripted(
+                Calls(Call("search_knowledge", new { topic = "quantum computing" })),
+                Reply("Quantum computing uses qubits.")),
+        };
+        var result = await client.AgentRunAsync(request, handlers);
         Console.WriteLine("1. Run with guardrails, a lifecycle callback and the Rust metrics observer");
-        Console.WriteLine($"   Assistant: {result.GetProperty("content").GetString()}");
+        Console.WriteLine($"   Assistant: {result.Content}");
         Console.WriteLine($"   Lifecycle events: {string.Join(", ", events)}");
-        var snapshot = metrics.Metrics();
+        var snapshot = await metrics.SnapshotAsync(new MetricsSnapshotRequest());
         Console.WriteLine($"   Rust metrics: {Canonical(new { calls = snapshot.Calls, errors = snapshot.Errors })}");
 
-        var blockedInput = new Agent(ish, new AgentRequest
+        var blockedInput = new AgentRunRequest
         {
             AgentName = "guardrail_input_check",
-            ModelProvider = Scripted(Calls(Call("call_1", "search_knowledge", new { topic = "secret_key" }))),
-            Tools = [searchKnowledge],
-            Guardrails = JsonSerializer.SerializeToElement(new { tool_input = new[] { new { blocked_keywords = new[] { "secret_key" } } } }),
-        });
+            UserPrompt = "Search for the supplied topic.",
+            Guardrails = new AgentRunRequestGuardrails
+            {
+                ToolInput = [new AgentRunRequestGuardrailsToolInputItem { BlockedKeywords = ["secret_key"] }],
+            },
+        };
         try
         {
-            await blockedInput.RunAsync("Search for the supplied topic.");
+            await client.AgentRunAsync(blockedInput, new AgentHandlers
+            {
+                Tools = [searchKnowledge],
+                Model = Scripted(Calls(Call("search_knowledge", new { topic = "secret_key" }))),
+            });
             Console.WriteLine("2. NOT BLOCKED");
         }
         catch (GuardrailViolationException error)
@@ -69,16 +80,22 @@ public static class Example10_InterceptorsAndGuardrails
             Console.WriteLine($"2. Rust guardrail rejected the tool input: {Violation(error)}");
         }
 
-        var blockedOutput = new Agent(ish, new AgentRequest
+        var blockedOutput = new AgentRunRequest
         {
             AgentName = "guardrail_output_check",
-            ModelProvider = Scripted(Calls(Call("call_1", "read_vault", new { entry = "alpha" }))),
-            Tools = [readVault],
-            Guardrails = JsonSerializer.SerializeToElement(new { tool_output = new[] { new { blocked_keywords = new[] { "restricted" } } } }),
-        });
+            UserPrompt = "Read the vault entry.",
+            Guardrails = new AgentRunRequestGuardrails
+            {
+                ToolOutput = [new AgentRunRequestGuardrailsToolOutputItem { BlockedKeywords = ["restricted"] }],
+            },
+        };
         try
         {
-            await blockedOutput.RunAsync("Read the vault entry.");
+            await client.AgentRunAsync(blockedOutput, new AgentHandlers
+            {
+                Tools = [readVault],
+                Model = Scripted(Calls(Call("read_vault", new { entry = "alpha" }))),
+            });
             Console.WriteLine("3. NOT BLOCKED");
         }
         catch (GuardrailViolationException error)

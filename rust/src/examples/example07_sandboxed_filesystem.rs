@@ -1,107 +1,217 @@
+//! Example 07: Sandboxed Virtual Filesystem & Declarative Permissions.
+//!
+//! Demonstrates:
+//! - A bounded Sandbox that prevents path traversal attacks
+//! - Built-in filesystem tools: read_file, write_file, edit_file, delete, ls, glob, grep, execute
+//! - An agent that drives those tools through a scripted host model
+//! - In-process mathematical and data-transformation evaluation (the sandbox.eval_expression operation)
+//! - Declarative permission rules (PermissionsManager; allow/deny policies with glob matching)
 use std::error::Error;
-use std::fs;
-use std::io;
 
-use ish_harness::caps::safe_expression;
-use ish_harness::{Agent, LocalSandbox, PermissionRule, PermissionsManager};
+use ish_harness::{
+    AgentHandlers, AgentRunRequest, ClientOptions, IshClient, PermissionRule,
+    PermissionsCheckRequest, PermissionsCreateRequest, PermissionsManager, Sandbox,
+    SandboxCreateRequest, SandboxDeleteRequest, SandboxEditFileRequest,
+    SandboxEvalExpressionRequest, SandboxGlobRequest, SandboxGrepRequest, SandboxLsRequest,
+    SandboxReadFileRequest, SandboxToolsRequest, SandboxWriteFileRequest,
+};
 use serde_json::json;
 
-use super::helpers::{call, calls, reply, scripted};
+use super::helpers::{call, calls, descriptors, reply, scripted};
 
-pub fn run() -> Result<(), Box<dyn Error>> {
-    let root = std::env::temp_dir().join(format!("ish-sandbox-demo-{}", std::process::id()));
-    fs::create_dir_all(&root)?;
-    let outcome = demo(&root.canonicalize()?.to_string_lossy());
-    let _ = fs::remove_dir_all(&root);
-    outcome
-}
-
-fn demo(root: &str) -> Result<(), Box<dyn Error>> {
+fn main_demo(sandbox_dir: &std::path::Path) -> Result<(), Box<dyn Error>> {
     println!("=== Example 07: Sandboxed Filesystem & Declarative Permissions ===");
-    let sandbox = LocalSandbox::new(root);
-    let fail = |message: String| io::Error::other(message);
+    let client = IshClient::open(ClientOptions::default())?;
 
-    // 1. Instantiate the sandbox and retrieve its 8 tools
-    let fs_tools = sandbox.agent_tools();
-    let names: Vec<&str> = fs_tools.iter().map(|item| item.name()).collect();
-    println!("1. Loaded {} filesystem tools: {}", fs_tools.len(), names.join(", "));
+    // 1. Create the sandbox and retrieve its tools
+    let sandbox = Sandbox::create(
+        &client,
+        SandboxCreateRequest {
+            root_dir: Some(sandbox_dir.to_string_lossy().into_owned()),
+            ..Default::default()
+        },
+    )?;
+    let fs_tools = sandbox.agent_tools(SandboxToolsRequest::default())?.tools;
+    let names: Vec<&str> = fs_tools
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    println!(
+        "1. Loaded {} filesystem tools: {}",
+        fs_tools.len(),
+        names.join(", ")
+    );
+    let read = |path: &str| -> Result<String, ish_harness::Error> {
+        Ok(sandbox
+            .read_file(SandboxReadFileRequest {
+                path: Some(path.into()),
+                ..Default::default()
+            })?
+            .output)
+    };
 
     // 2. Write and Read a file
     println!("2. Writing 'config.json' inside sandbox:");
-    println!("   {}", sandbox.write_file("config.json", r#"{"app": "ish-harness", "port": 8080, "debug": true}"#).map_err(fail)?);
+    let written = sandbox.write_file(SandboxWriteFileRequest {
+        path: Some("config.json".into()),
+        content: Some(r#"{"app": "ish-harness", "port": 8080, "debug": true}"#.into()),
+        ..Default::default()
+    })?;
+    println!("   {}", written.output);
 
     println!("3. Reading 'config.json':");
-    println!("   {}", sandbox.read_file("config.json", 1, 2000).map_err(fail)?);
+    println!("   {}", read("config.json")?);
 
     // 4. Edit file using exact replacement
     println!("4. Editing 'config.json' (changing port to 9090):");
-    println!("   {}", sandbox.edit_file("config.json", r#""port": 8080"#, r#""port": 9090"#).map_err(fail)?);
+    let edited = sandbox.edit_file(SandboxEditFileRequest {
+        path: Some("config.json".into()),
+        target: Some(r#""port": 8080"#.into()),
+        replacement: Some(r#""port": 9090"#.into()),
+        ..Default::default()
+    })?;
+    println!("   {}", edited.output);
 
     // 5. List directory contents
     println!("5. Listing directory:");
-    println!("   {}", sandbox.ls(".").map_err(fail)?);
+    println!(
+        "   {}",
+        sandbox
+            .list(SandboxLsRequest {
+                path: Some(".".into()),
+                ..Default::default()
+            })?
+            .output
+    );
 
     // 6. Pattern search with glob and grep
     println!("6. Searching for files with glob and grep:");
-    println!("   glob(*.json) -> {}", sandbox.glob("*.json", ".").map_err(fail)?);
-    println!("   grep(9090) -> {}", sandbox.grep("9090", ".", true).map_err(fail)?);
+    println!(
+        "   glob(*.json) -> {}",
+        sandbox
+            .glob(SandboxGlobRequest {
+                pattern: Some("*.json".into()),
+                ..Default::default()
+            })?
+            .output
+    );
+    println!(
+        "   grep(9090) -> {}",
+        sandbox
+            .grep(SandboxGrepRequest {
+                query: Some("9090".into()),
+                ..Default::default()
+            })?
+            .output
+    );
 
     // 7. Path traversal is refused by the sandbox
     println!("7. Path traversal attempt on '../../etc/passwd':");
-    match sandbox.read_file("../../etc/passwd", 1, 2000) {
+    match read("../../etc/passwd") {
         Ok(_) => println!("   NOT BLOCKED"),
         Err(_) => println!("   Blocked: the sandbox refused a path outside its root."),
     }
 
-    let runtime = tokio::runtime::Runtime::new()?;
-    runtime.block_on(async {
-        // 8. An agent drives the same tools through a scripted host model
-        println!("8. Agent using the filesystem tools:");
-        let agent = Agent::builder(scripted(vec![
-            calls(vec![call("call_1", "write_file", json!({"path": "notes.txt", "content": "Written by the agent."}))]),
-            calls(vec![call("call_2", "read_file", json!({"path": "notes.txt"}))]),
+    // 8. An agent drives the same tools through a scripted host model
+    println!("8. Agent using the filesystem tools:");
+    let request = AgentRunRequest {
+        agent_name: Some("file_assistant".into()),
+        system_prompt: Some("You manage files inside the sandbox.".into()),
+        user_prompt: Some("Save a note and read it back.".into()),
+        tools: Some(descriptors(&fs_tools)?),
+        ..Default::default()
+    };
+    let handlers = AgentHandlers {
+        model: Some(scripted(vec![
+            calls(vec![call(
+                "write_file",
+                json!({"path": "notes.txt", "content": "Written by the agent."}),
+            )]),
+            calls(vec![call("read_file", json!({"path": "notes.txt"}))]),
             reply("I saved and re-read notes.txt."),
-        ]))
-        .name("file_assistant")
-        .instructions("You manage files inside the sandbox.")
-        .tools(fs_tools)
-        .build()
-        .map_err(io::Error::other)?;
-        let result = agent.run("Save a note and read it back.").await.map_err(io::Error::other)?;
-        println!("   Assistant: {}", result.content);
-        println!("   Tool calls: {}", result.tool_calls_count);
-        Ok::<(), Box<dyn Error>>(())
-    })?;
-    println!("   notes.txt -> {}", sandbox.read_file("notes.txt", 1, 2000).map_err(fail)?);
+        ])),
+        ..Default::default()
+    };
+    let result = client.agent_run(request, handlers, None)?;
+    println!("   Assistant: {}", result.content);
+    println!("   Tool calls: {}", result.tool_calls_count);
+    println!("   notes.txt -> {}", read("notes.txt")?);
 
-    // 9. In-process Python evaluation
-    println!("9. In-process code evaluation with CodeEvaluator:");
-    let expression = "sum([x**2 for x in range(1, 11)])";
-    println!("   eval_code('{expression}') -> {}", safe_expression::evaluate(expression));
+    // 9. In-process evaluation
+    println!("9. In-process code evaluation with sandbox.eval_expression:");
+    let evaluated = client.sandbox_eval_expression(SandboxEvalExpressionRequest {
+        code: Some("sum([x**2 for x in range(1, 11)])".into()),
+    })?;
+    println!(
+        "   eval('sum([x**2 for x in range(1, 11)])') -> {}",
+        evaluated.output
+    );
 
     // 10. Declarative Permission Rules
     println!("10. Testing declarative permission enforcement:");
-    let permissions = PermissionsManager::new(
-        vec![
-            PermissionRule {
-                paths: vec![".env*".into(), "secrets/**".into()],
-                operations: vec!["*".into()],
-                mode: "deny".into(),
-            },
-            PermissionRule {
-                paths: vec!["*.json".into()],
-                operations: vec!["read".into(), "write".into()],
-                mode: "allow".into(),
-            },
-        ],
-        "allow",
+    let permissions = PermissionsManager::create(
+        &client,
+        PermissionsCreateRequest {
+            rules: Some(vec![
+                PermissionRule {
+                    paths: Some(vec![".env*".into(), "secrets/**".into()]),
+                    operations: Some(vec!["*".into()]),
+                    mode: Some("deny".into()),
+                },
+                PermissionRule {
+                    paths: Some(vec!["*.json".into()]),
+                    operations: Some(vec!["read".into(), "write".into()]),
+                    mode: Some("allow".into()),
+                },
+            ]),
+            ..Default::default()
+        },
+    )?;
+    let check = |path: &str| -> Result<bool, ish_harness::Error> {
+        Ok(permissions
+            .explain(PermissionsCheckRequest {
+                operation: Some("read".into()),
+                path: Some(path.into()),
+                ..Default::default()
+            })?
+            .allowed)
+    };
+    println!(
+        "   Check read on 'config.json': allowed={}",
+        check("config.json")?
     );
-    for path in ["config.json", ".env.secret"] {
-        println!("   Check read on '{path}': allowed={}", permissions.check("read", path));
-    }
+    println!(
+        "   Check read on '.env.secret': allowed={}",
+        check(".env.secret")?
+    );
+    permissions.close()?;
 
     // 11. Delete file
     println!("11. Deleting 'config.json' inside sandbox:");
-    println!("   {}", sandbox.delete("config.json", false).map_err(fail)?);
+    println!(
+        "   {}",
+        sandbox
+            .delete(SandboxDeleteRequest {
+                path: Some("config.json".into()),
+                ..Default::default()
+            })?
+            .output
+    );
+    sandbox.close()?;
+    client.close()?;
     Ok(())
+}
+
+pub fn run() -> Result<(), Box<dyn Error>> {
+    let directory = std::env::temp_dir().join(format!(
+        "ish-sandbox-demo-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&directory)?;
+    let outcome = main_demo(&directory.canonicalize()?);
+    std::fs::remove_dir_all(&directory)?;
+    outcome
 }

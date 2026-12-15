@@ -7,62 +7,130 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 
 	"github.com/ish-harness/ish-harness/sdks/go/ish"
 )
 
-func demoInProcessStreaming(agent *ish.Agent) error {
+// 1. Custom tool (a stream and the HTTP server call blocking handlers)
+func systemLoadTool() ish.HostTool {
+	return hostTool("get_system_load", "Check current system CPU and memory load.",
+		map[string]any{"type": "object", "properties": map[string]any{}},
+		func(map[string]any) (any, error) {
+			return "CPU: 18.4%, Memory: 6.2GB / 32GB, Active Goroutines/Tasks: 42", nil
+		})
+}
+
+func scriptedModel() *ish.ModelHandler {
+	return scripted(
+		callsReply(call("call_1", "get_system_load", map[string]any{})),
+		reply("CPU load is 18.4% and memory use is 6.2GB of 32GB."),
+		reply("15 * 8 is 120."),
+		reply("Bonjour !"),
+	)
+}
+
+func agentRequest(prompt string) ish.AgentRunRequest {
+	return ish.AgentRunRequest{
+		AgentName:    ptr("stream_demo_agent"),
+		SystemPrompt: ptr("You are a real-time system monitoring assistant."),
+		UserPrompt:   &prompt,
+	}
+}
+
+func demoInProcessStreaming(client ish.IshClient, handlers ish.AgentHandlers) error {
 	fmt.Println("PART 1: In-Process Real-Time Event Streaming")
 	prompt := "Check current system load and summarize in 2 sentences."
 	fmt.Printf("User: %s\n", prompt)
 
 	tokenCount := 0
-	stream := agent.Stream(context.Background(), prompt)
-	for event := range stream.All() {
-		switch event.EventType {
+	stream, err := client.AgentStream(context.Background(), agentRequest(prompt), handlers)
+	if err != nil {
+		return err
+	}
+	defer stream.Close()
+	for event, err := range stream.Iter() {
+		if err != nil {
+			return err
+		}
+		data, _ := event["data"].(map[string]any)
+		switch event["event_type"] {
 		case "token":
-			fmt.Printf("   Event: token %v\n", event.Data)
+			fmt.Printf("   Event: token %v\n", event["data"])
 			tokenCount++
 		case "tool_start", "tool_end":
-			fmt.Printf("   Event: %s %v\n", event.EventType, event.Data.(map[string]any)["name"])
+			fmt.Printf("   Event: %v %v\n", event["event_type"], data["name"])
 		case "done":
 			fmt.Println("   Event: done")
 		}
-	}
-	if err := stream.Err(); err != nil {
-		return err
 	}
 	fmt.Printf("   Streamed %d token chunks.\n", tokenCount)
 	return nil
 }
 
-func demoNativeHTTPServer(client *ish.Client, agent *ish.Agent) error {
+func demoNativeHTTPServer(client ish.IshClient, handlers ish.AgentHandlers) error {
 	fmt.Println("PART 2: Native Zero-Dependency HTTP & SSE Server (AgentHttpServer)")
 
-	server, err := ish.NewAgentHttpServer(client, ish.HTTPAgentAdapter{
-		Run: func(ctx context.Context, prompt string) (any, error) {
-			return agent.Run(ctx, prompt)
-		},
-		Stream: func(ctx context.Context, prompt string, emit ish.HTTPStreamWriter) error {
-			stream := agent.Stream(ctx, prompt)
-			for event := range stream.All() {
-				if err := emit(event); err != nil {
-					return err
-				}
+	var mu sync.Mutex
+	streams := map[string]*ish.AgentStream{}
+	stream := func(arguments any) *ish.AgentStream {
+		mu.Lock()
+		defer mu.Unlock()
+		return streams[fmt.Sprint(object(arguments)["request_id"])]
+	}
+
+	// The server calls these handlers: run answers POST /run, stream/stream_next/stream_close
+	// feed GET /stream one event at a time.
+	serverHandlers := map[string]ish.ToolHandler{
+		"run": ish.BlockingToolHandler(func(ctx context.Context, _ string, arguments any) (any, error) {
+			result, err := client.AgentRun(ctx, agentRequest(fmt.Sprint(object(arguments)["prompt"])), handlers)
+			if err != nil {
+				return nil, err
 			}
-			return stream.Err()
-		},
-	}, ish.HttpServerOptions{Host: ptr("127.0.0.1"), Port: ptr(int64(0))})
+			return map[string]any{"content": result.Content, "trace_id": result.TraceId}, nil
+		}),
+		"stream": ish.BlockingToolHandler(func(_ context.Context, _ string, arguments any) (any, error) {
+			opened, err := client.AgentStream(context.Background(), agentRequest(fmt.Sprint(object(arguments)["prompt"])), handlers)
+			if err != nil {
+				return nil, err
+			}
+			mu.Lock()
+			streams[fmt.Sprint(object(arguments)["request_id"])] = opened
+			mu.Unlock()
+			return nil, nil
+		}),
+		"stream_next": ish.BlockingToolHandler(func(_ context.Context, _ string, arguments any) (any, error) {
+			event, err := stream(arguments).Next()
+			if err != nil {
+				return nil, err
+			}
+			if event == nil {
+				return map[string]any{"events": []any{}, "done": true}, nil
+			}
+			return map[string]any{"events": []any{event}, "done": false}, nil
+		}),
+		"stream_close": ish.BlockingToolHandler(func(_ context.Context, _ string, arguments any) (any, error) {
+			closing := stream(arguments)
+			mu.Lock()
+			delete(streams, fmt.Sprint(object(arguments)["request_id"]))
+			mu.Unlock()
+			return nil, closing.Close()
+		}),
+	}
+	server, err := client.OpenHttpServer(ish.HttpServerOpenRequest{
+		Handlers: []ish.HttpServerOpenRequestHandlersItem{ish.HttpServerOpenRequestHandlersItemRun, ish.HttpServerOpenRequestHandlersItemStream},
+		Options:  &ish.HttpServerOptions{Host: ptr("127.0.0.1"), Port: ptr(int64(0))},
+	}, serverHandlers)
 	if err != nil {
 		return err
 	}
 	defer server.Close()
-	started, err := server.Start()
+	started, err := server.Start(ish.HttpServerStartRequest{})
 	if err != nil {
 		return err
 	}
 	base := fmt.Sprintf("http://127.0.0.1:%d", *started.Port)
-	defer server.Stop()
+	defer server.Stop(ish.HttpServerStopRequest{})
 
 	// 1. Health check
 	health, err := http.Get(base + "/health")
@@ -125,33 +193,15 @@ func demoNativeHTTPServer(client *ish.Client, agent *ish.Agent) error {
 }
 
 func run09StreamingAndServer() error {
-	client, err := ish.NewClient("")
+	fmt.Println("=== Example 09: Streaming & HTTP/SSE Server ===")
+	client, err := ish.OpenIshClient(ish.ClientOptions{})
 	if err != nil {
 		return err
 	}
 	defer client.Close()
-
-	// 1. Custom tool
-	getSystemLoad := tool("get_system_load", "Check current system CPU and memory load.",
-		map[string]any{"type": "object", "properties": map[string]any{}},
-		func(map[string]any) (any, error) {
-			return "CPU: 18.4%, Memory: 6.2GB / 32GB, Active Goroutines/Tasks: 42", nil
-		})
-	agent := ish.NewAgent(client, ish.AgentRequest{
-		AgentName: ptr("stream_demo_agent"),
-		ModelProvider: scripted(
-			callsReply(call("call_1", "get_system_load", map[string]any{})),
-			reply("CPU load is 18.4% and memory use is 6.2GB of 32GB."),
-			reply("15 * 8 is 120."),
-			reply("Bonjour !"),
-		),
-		Instructions: ptr("You are a real-time system monitoring assistant."),
-		Tools:        []ish.Tool{getSystemLoad},
-	})
-
-	fmt.Println("=== Example 09: Streaming & HTTP/SSE Server ===")
-	if err := demoInProcessStreaming(agent); err != nil {
+	handlers := ish.AgentHandlers{Tools: []ish.HostTool{systemLoadTool()}, Model: scriptedModel()}
+	if err := demoInProcessStreaming(client, handlers); err != nil {
 		return err
 	}
-	return demoNativeHTTPServer(client, agent)
+	return demoNativeHTTPServer(client, handlers)
 }

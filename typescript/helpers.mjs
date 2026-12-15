@@ -11,12 +11,3 @@ export function canonical(value) {
   };
   return JSON.stringify(normalize(value));
 }
-
-/** A host model that answers from a fixed list of responses, one per model turn. */
-export function scriptedResponses(...responses) {
-  const queue = [...responses];
-  return () => {
-    if (queue.length === 0) throw new Error("scripted model has no response left");
-    return queue.shift();
-  };
-}

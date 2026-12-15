@@ -1,156 +1,298 @@
+//! Example 09: Real-Time Streaming & Zero-Dependency HTTP/SSE Server.
+//!
+//! Demonstrates:
+//! - In-process real-time token and tool event streaming through an AgentStream
+//! - Native HTTP & SSE API server (AgentHttpServer over the Rust HTTP server)
+//! - Making client requests to GET /health, POST /run, and GET /stream (SSE)
+//! - A scripted host model, so it runs offline
+use std::collections::{BTreeMap, HashMap};
 use std::error::Error;
-use std::io;
-use std::sync::Arc;
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::sync::{Arc, Mutex};
 
-use ish_harness::http_server::{format_stream_record, response_plan, response_text, stream_plan};
-use ish_harness::Agent;
-use serde_json::{json, Value};
-use tokio::io::AsyncWriteExt;
-use tokio::net::{TcpListener, TcpStream};
+use ish_harness::{
+    AgentHandlers, AgentRunRequest, AgentStream, ClientOptions, HttpServerOpenRequest,
+    HttpServerOpenRequestHandlersItem, HttpServerOptions, HttpServerStartRequest,
+    HttpServerStopRequest, IshClient, Json, ToolHandler,
+};
+use serde_json::json;
 
-use super::helpers::{call, calls, canonical, http_get, http_post, read_http_request, reply, scripted, FnTool};
+use super::helpers::{call, calls, canonical, host_tool, reply, scripted};
 
-async fn demo_in_process_streaming(agent: &Agent) -> Result<(), Box<dyn Error>> {
+// 1. Custom tool (a stream and the HTTP server call blocking handlers)
+fn handlers() -> AgentHandlers {
+    AgentHandlers {
+        tools: vec![host_tool(
+            "get_system_load",
+            "Check current system CPU and memory load.",
+            json!({"type": "object", "properties": {}}),
+            |_| "CPU: 18.4%, Memory: 6.2GB / 32GB, Active Goroutines/Tasks: 42".into(),
+        )],
+        model: Some(scripted(vec![
+            calls(vec![call("get_system_load", json!({}))]),
+            reply("CPU load is 18.4% and memory use is 6.2GB of 32GB."),
+            reply("15 * 8 is 120."),
+            reply("Bonjour !"),
+        ])),
+        ..Default::default()
+    }
+}
+
+fn agent_request(prompt: &str) -> AgentRunRequest {
+    AgentRunRequest {
+        agent_name: Some("stream_demo_agent".into()),
+        system_prompt: Some("You are a real-time system monitoring assistant.".into()),
+        user_prompt: Some(prompt.into()),
+        ..Default::default()
+    }
+}
+
+fn demo_in_process_streaming(
+    client: &IshClient,
+    handlers: &AgentHandlers,
+) -> Result<(), Box<dyn Error>> {
     println!("PART 1: In-Process Real-Time Event Streaming");
+
     let prompt = "Check current system load and summarize in 2 sentences.";
     println!("User: {prompt}");
 
     let mut token_count = 0;
-    let mut on_event = |event: ish_harness::StreamEvent| match event.event_type.as_str() {
-        "token" => {
-            println!("   Event: token {}", event.data.as_str().unwrap_or_default());
-            token_count += 1;
+    let stream = client.agent_stream(agent_request(prompt), handlers.clone(), None)?;
+    while let Some(event) = stream.next()? {
+        match event["event_type"].as_str().unwrap_or("") {
+            "token" => {
+                println!("   Event: token {}", event["data"].as_str().unwrap_or(""));
+                token_count += 1;
+            }
+            kind @ ("tool_start" | "tool_end") => {
+                println!(
+                    "   Event: {kind} {}",
+                    event["data"]["name"].as_str().unwrap_or("")
+                );
+            }
+            "done" => println!("   Event: done"),
+            _ => {}
         }
-        "tool_start" | "tool_end" => println!("   Event: {} {}", event.event_type, event.data["name"].as_str().unwrap_or_default()),
-        "done" => println!("   Event: done"),
-        _ => {}
-    };
-    agent.stream(prompt, &mut on_event).await.map_err(io::Error::other)?;
+    }
+    stream.close()?;
     println!("   Streamed {token_count} token chunks.");
     Ok(())
 }
 
-/// One request of the agent HTTP server: Rust's shared plans and frames decide the status, headers and event frames.
-async fn serve_connection(mut stream: TcpStream, agent: Arc<Agent>) -> Result<(), Box<dyn Error + Send + Sync>> {
-    let Some(request) = read_http_request(&mut stream).await? else { return Ok(()) };
-    let (path, query) = request.target.split_once('?').unwrap_or((&request.target, ""));
-    match (request.method.as_str(), path) {
-        ("GET", "/health") => {
-            let plan = response_plan("health", &json!({}))?;
-            stream.write_all(response_text(&plan).as_bytes()).await?;
-        }
-        ("POST", "/run") => {
-            let prompt = serde_json::from_slice::<Value>(&request.body)?["prompt"].as_str().unwrap_or_default().to_string();
-            let result = agent.run(prompt).await?;
-            let plan = response_plan("ok", &json!({"data": serde_json::to_value(&result)?}))?;
-            stream.write_all(response_text(&plan).as_bytes()).await?;
-        }
-        ("GET", "/stream") => {
-            let prompt = query.split('&').find_map(|pair| pair.strip_prefix("prompt=")).unwrap_or_default().replace('+', " ");
-            let plan = stream_plan("sse")?;
-            let head = format!(
-                "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nCache-Control: {}\r\nConnection: {}\r\n\r\n",
-                plan["status"],
-                plan["reason_phrase"].as_str().unwrap_or_default(),
-                plan["content_type"].as_str().unwrap_or_default(),
-                plan["cache_control"].as_str().unwrap_or_default(),
-                plan["connection"].as_str().unwrap_or_default()
-            );
-            stream.write_all(head.as_bytes()).await?;
-            let mut frames = Vec::new();
-            let mut collect = |event: ish_harness::StreamEvent| {
-                if let Ok(event) = serde_json::to_value(&event) {
-                    if let Ok(frame) = format_stream_record("sse", None, Some("stream_event"), &event, None) {
-                        frames.push(frame);
-                    }
-                }
-            };
-            agent.stream(prompt, &mut collect).await?;
-            for frame in frames {
-                stream.write_all(frame.as_bytes()).await?;
+/// One HTTP/1.0 exchange: the status code, the headers (lowercase names) and the decoded body.
+/// The status code, the headers (lowercase names) and the body of an HTTP response.
+type HttpResponse = (u16, HashMap<String, String>, String);
+
+fn http(
+    port: u16,
+    method: &str,
+    target: &str,
+    body: Option<&str>,
+) -> Result<HttpResponse, Box<dyn Error>> {
+    let mut stream = TcpStream::connect(("127.0.0.1", port))?;
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(15)))?;
+    let payload = body.unwrap_or("");
+    let content = if body.is_some() {
+        format!(
+            "Content-Type: application/json\r\nContent-Length: {}\r\n",
+            payload.len()
+        )
+    } else {
+        String::new()
+    };
+    write!(
+        stream,
+        "{method} {target} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n{content}\r\n{payload}"
+    )?;
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw)?;
+    let text = String::from_utf8_lossy(&raw).into_owned();
+    let (head, rest) = text
+        .split_once("\r\n\r\n")
+        .ok_or("malformed HTTP response")?;
+    let mut lines = head.lines();
+    let status: u16 = lines
+        .next()
+        .and_then(|line| line.split(' ').nth(1))
+        .and_then(|code| code.parse().ok())
+        .ok_or("malformed status line")?;
+    let headers: HashMap<String, String> = lines
+        .filter_map(|line| line.split_once(':'))
+        .map(|(name, value)| (name.trim().to_lowercase(), value.trim().to_string()))
+        .collect();
+    let body = if headers
+        .get("transfer-encoding")
+        .is_some_and(|value| value.contains("chunked"))
+    {
+        let (mut decoded, mut remaining) = (String::new(), rest);
+        while let Some((size, tail)) = remaining.split_once("\r\n") {
+            let size = usize::from_str_radix(size.split(';').next().unwrap_or("0").trim(), 16)?;
+            if size == 0 {
+                break;
             }
+            decoded.push_str(&tail[..size]);
+            remaining = tail[size..].trim_start_matches("\r\n");
         }
-        _ => {
-            let plan = response_plan("not_found", &json!({}))?;
-            stream.write_all(response_text(&plan).as_bytes()).await?;
-        }
+        decoded
+    } else {
+        rest.to_string()
+    };
+    if status >= 400 {
+        return Err(format!("HTTP {status} for {method} {target}").into());
     }
-    stream.shutdown().await?;
-    Ok(())
+    Ok((status, headers, body))
 }
 
-async fn demo_native_http_server(agent: Arc<Agent>) -> Result<(), Box<dyn Error>> {
+fn demo_native_http_server(
+    client: &IshClient,
+    handlers: &AgentHandlers,
+) -> Result<(), Box<dyn Error>> {
     println!("PART 2: Native Zero-Dependency HTTP & SSE Server (AgentHttpServer)");
 
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let port = listener.local_addr()?.port();
-    let server = tokio::spawn({
-        let agent = Arc::clone(&agent);
-        async move {
-            loop {
-                let Ok((stream, _)) = listener.accept().await else { return };
-                let _ = serve_connection(stream, Arc::clone(&agent)).await;
+    let streams: Arc<Mutex<HashMap<String, AgentStream>>> = Arc::default();
+    let request_id = |arguments: &Json| arguments["request_id"].as_str().unwrap_or("").to_string();
+
+    // The server calls these handlers: run answers POST /run, stream/stream_next/stream_close
+    // feed GET /stream one event at a time.
+    let run = {
+        let (client, handlers) = (client.clone(), handlers.clone());
+        ToolHandler::blocking(move |_name, arguments, _cancel| {
+            let result = client.agent_run(
+                agent_request(arguments["prompt"].as_str().unwrap_or("")),
+                handlers.clone(),
+                None,
+            )?;
+            Ok(json!({"content": result.content, "trace_id": result.trace_id}))
+        })
+    };
+    let stream_open = {
+        let (client, handlers, streams) = (client.clone(), handlers.clone(), streams.clone());
+        ToolHandler::blocking(move |_name, arguments, _cancel| {
+            let stream = client.agent_stream(
+                agent_request(arguments["prompt"].as_str().unwrap_or("")),
+                handlers.clone(),
+                None,
+            )?;
+            streams
+                .lock()
+                .unwrap()
+                .insert(request_id(&arguments), stream);
+            Ok(Json::Null)
+        })
+    };
+    let stream_next = {
+        let streams = streams.clone();
+        ToolHandler::blocking(move |_name, arguments, _cancel| {
+            let stream = streams
+                .lock()
+                .unwrap()
+                .get(&request_id(&arguments))
+                .cloned();
+            let event = match stream {
+                Some(stream) => stream.next()?,
+                None => None,
+            };
+            Ok(json!({"events": event.iter().collect::<Vec<_>>(), "done": event.is_none()}))
+        })
+    };
+    let stream_close = {
+        let streams = streams.clone();
+        ToolHandler::blocking(move |_name, arguments, _cancel| {
+            let stream = streams.lock().unwrap().remove(&request_id(&arguments));
+            if let Some(stream) = stream {
+                stream.close()?;
+            }
+            Ok(Json::Null)
+        })
+    };
+
+    let server = client.open_http_server(
+        HttpServerOpenRequest {
+            handlers: Some(vec![
+                HttpServerOpenRequestHandlersItem::RUN,
+                HttpServerOpenRequestHandlersItem::STREAM,
+            ]),
+            options: Some(HttpServerOptions {
+                host: Some("127.0.0.1".into()),
+                port: Some(0),
+                ..Default::default()
+            }),
+        },
+        BTreeMap::from([
+            ("run".to_string(), run),
+            ("stream".to_string(), stream_open),
+            ("stream_next".to_string(), stream_next),
+            ("stream_close".to_string(), stream_close),
+        ]),
+    )?;
+    let port = server
+        .start(HttpServerStartRequest::default())?
+        .port
+        .unwrap_or_default() as u16;
+
+    let outcome = (|| -> Result<(), Box<dyn Error>> {
+        // 1. Health check
+        let (status, _, body) = http(port, "GET", "/health", None)?;
+        println!(
+            "1. GET /health -> Status {status}: {}",
+            canonical(&serde_json::from_str(&body)?)
+        );
+
+        // 2. Synchronous run endpoint
+        let (status, _, body) = http(
+            port,
+            "POST",
+            "/run",
+            Some(&json!({"prompt": "What is 15 * 8?"}).to_string()),
+        )?;
+        let run_data: Json = serde_json::from_str(&body)?;
+        println!("2. POST /run -> Status {status}");
+        println!("   Output: {}", run_data["content"].as_str().unwrap_or(""));
+        println!(
+            "   Trace recorded: {}",
+            run_data["trace_id"]
+                .as_str()
+                .is_some_and(|id| !id.is_empty())
+        );
+
+        // 3. Server-Sent Events (SSE) streaming endpoint
+        let (status, headers, body) =
+            http(port, "GET", "/stream?prompt=Say+hello+in+French", None)?;
+        let content_type = headers
+            .get("content-type")
+            .and_then(|value| value.split(';').next())
+            .unwrap_or("");
+        println!("3. GET /stream (Server-Sent Events) -> Status {status} ({content_type})");
+        let (mut events, mut token_text) = (Vec::<String>::new(), String::new());
+        for line in body.lines() {
+            if let Some(name) = line.strip_prefix("event:") {
+                events.push(name.trim().to_string());
+            } else if let (Some(data), Some("token")) = (
+                line.strip_prefix("data:"),
+                events.last().map(String::as_str),
+            ) {
+                token_text = serde_json::from_str::<Json>(data)?["data"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_string();
             }
         }
-    });
-
-    // 1. Health check
-    let health = http_get(port, "/health").await?;
-    println!("1. GET /health -> Status {}: {}", health.status, canonical(&serde_json::from_str::<Value>(&health.body)?));
-
-    // 2. Synchronous run endpoint
-    let run = http_post(port, "/run", r#"{"prompt":"What is 15 * 8?"}"#).await?;
-    let run_data: Value = serde_json::from_str(&run.body)?;
-    println!("2. POST /run -> Status {}", run.status);
-    println!("   Output: {}", run_data["content"].as_str().unwrap_or_default());
-    println!("   Trace recorded: {}", run_data["trace_id"].as_str().is_some_and(|id| !id.is_empty()));
-
-    // 3. Server-Sent Events (SSE) streaming endpoint
-    let sse = http_get(port, "/stream?prompt=Say+hello+in+French").await?;
-    println!("3. GET /stream (Server-Sent Events) -> Status {} ({})", sse.status, sse.content_type);
-    let mut events: Vec<String> = Vec::new();
-    let mut token_text = String::new();
-    for line in sse.body.lines() {
-        if let Some(name) = line.strip_prefix("event:") {
-            events.push(name.trim().to_string());
-        } else if let Some(data) = line.strip_prefix("data:") {
-            if events.last().is_some_and(|name| name == "token") {
-                token_text = serde_json::from_str::<Value>(data)?["data"].as_str().unwrap_or_default().to_string();
-            }
-        }
-    }
-    println!("   SSE events: {}", events.join(", "));
-    println!("   SSE token data: {token_text}");
-    server.abort();
-    Ok(())
+        println!("   SSE events: {}", events.join(", "));
+        println!("   SSE token data: {token_text}");
+        Ok(())
+    })();
+    server.stop(HttpServerStopRequest::default())?;
+    server.close()?;
+    outcome
 }
 
 pub fn run() -> Result<(), Box<dyn Error>> {
-    let runtime = tokio::runtime::Runtime::new()?;
-    runtime.block_on(async {
-        // 1. Custom tool
-        let get_system_load = FnTool::new(
-            "get_system_load",
-            "Check current system CPU and memory load.",
-            json!({"type": "object", "properties": {}}),
-            |_| Ok("CPU: 18.4%, Memory: 6.2GB / 32GB, Active Goroutines/Tasks: 42".to_string()),
-        );
-        let agent = Arc::new(
-            Agent::builder(scripted(vec![
-                calls(vec![call("call_1", "get_system_load", json!({}))]),
-                reply("CPU load is 18.4% and memory use is 6.2GB of 32GB."),
-                reply("15 * 8 is 120."),
-                reply("Bonjour !"),
-            ]))
-            .name("stream_demo_agent")
-            .instructions("You are a real-time system monitoring assistant.")
-            .tool(get_system_load)
-            .build()
-            .map_err(io::Error::other)?,
-        );
-
-        println!("=== Example 09: Streaming & HTTP/SSE Server ===");
-        demo_in_process_streaming(&agent).await?;
-        demo_native_http_server(agent).await
-    })
+    println!("=== Example 09: Streaming & HTTP/SSE Server ===");
+    let client = IshClient::open(ClientOptions::default())?;
+    let handlers = handlers();
+    let outcome = demo_in_process_streaming(&client, &handlers)
+        .and_then(|_| demo_native_http_server(&client, &handlers));
+    client.close()?;
+    outcome
 }

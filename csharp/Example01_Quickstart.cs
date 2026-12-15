@@ -7,9 +7,9 @@ namespace Ish.Examples;
 
 public static class Example01_Quickstart
 {
-    public static Task RunAsync()
+    public static async Task RunAsync()
     {
-        // 1. Define tools
+        // 1. Host tools: the descriptor tells the model what the tool is, the handler runs it
         var getWeather = MakeTool("get_weather", "Get current weather conditions for a city.",
             new { type = "object", properties = new { city = new { type = "string" } }, required = new[] { "city" } },
             args => $"Weather in {args.GetProperty("city").GetString()}: 72°F, Clear skies");
@@ -30,28 +30,25 @@ public static class Example01_Quickstart
         // 2. A scripted host model answers offline: first it calls both tools, then it answers
         var model = Scripted(
             Calls(
-                Call("call_1", "get_weather", new { city = "Tokyo" }),
-                Call("call_2", "calculate_trip_cost", new { days = 5, hotel_rate = 150.0, flight_cost = 900.0 })),
+                Call("get_weather", new { city = "Tokyo" }),
+                Call("calculate_trip_cost", new { days = 5, hotel_rate = 150.0, flight_cost = 900.0 })),
             Reply("Tokyo is 72°F with clear skies. The 5-day trip is about $1650.00."));
-
-        using var ish = new IshClient(NativeHelper.ResolveLibraryPath());
-
-        // 3. Create the Agent
-        var agent = new Agent(ish, new AgentRequest
-        {
-            AgentName = "travel_concierge",
-            ModelProvider = model,
-            Instructions = "You are a helpful travel planning assistant.",
-            Tools = [getWeather, calculateTripCost],
-        });
 
         var prompt = "I want to visit Tokyo for 5 days. Check the weather and calculate cost if hotel is $150/night and flight is $900.";
         Console.WriteLine("=== Example 01: Quickstart ===");
         Console.WriteLine("Tools: get_weather, calculate_trip_cost");
         Console.WriteLine($"User: {prompt}");
-        var result = agent.Run(prompt);
-        Console.WriteLine($"Assistant: {result.GetProperty("content").GetString()}");
-        Console.WriteLine($"Tool calls: {result.GetProperty("tool_calls_count").GetInt64()}");
-        return Task.CompletedTask;
+
+        // 3. Open the client, run the agent, close the client
+        using var client = await IshClient.OpenAsync(new ClientOptions());
+        var request = new AgentRunRequest
+        {
+            AgentName = "travel_concierge",
+            SystemPrompt = "You are a helpful travel planning assistant.",
+            UserPrompt = prompt,
+        };
+        var result = await client.AgentRunAsync(request, new AgentHandlers { Tools = [getWeather, calculateTripCost], Model = model });
+        Console.WriteLine($"Assistant: {result.Content}");
+        Console.WriteLine($"Tool calls: {result.ToolCallsCount}");
     }
 }

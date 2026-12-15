@@ -1,121 +1,164 @@
+//! Example 08: Interactive Approval Gates & State Snapshot Resumption.
+//!
+//! Demonstrates:
+//! - Guarding destructive actions with a host tool descriptor that sets requires_approval=true
+//! - Intercepting execution with ApprovalRequiredError
+//! - Inspecting the persisted state snapshot in SQLite WAL
+//! - Re-running with the approved action set as the request's approved_actions=[...]
 use std::error::Error;
-use std::fs;
-use std::io;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use ish_harness::engine::{CoreRunnerError, RunnerConfig};
-use ish_harness::persistence::SqliteWalLogger;
-use ish_harness::Agent;
-use serde_json::{json, Value};
+use ish_harness::{
+    AgentHandlers, AgentRunRequest, AgentRunRequestApprovedActionsItem, ApprovalRequiredError,
+    ClientOptions, HostTool, IshClient, Json, PersistenceCreateRequest,
+    PersistenceSnapshotGetRequest, PersistenceStore, ToolHandler,
+};
+use serde_json::json;
 
-use super::helpers::{call, calls, canonical, reply, scripted, FnTool};
+use super::helpers::{call, calls, canonical, descriptor, host_tool, reply, scripted};
 
-pub fn run() -> Result<(), Box<dyn Error>> {
-    let directory = std::env::temp_dir().join(format!("ish-approval-demo-{}", std::process::id()));
-    fs::create_dir_all(&directory)?;
-    let outcome = tokio::runtime::Runtime::new()?.block_on(demo(&directory));
-    let _ = fs::remove_dir_all(&directory);
-    outcome
-}
-
-async fn demo(directory: &std::path::Path) -> Result<(), Box<dyn Error>> {
+fn demo_approval(client: &IshClient, persistence: &PersistenceStore) -> Result<(), Box<dyn Error>> {
+    // 1. Define sensitive tools: the second one requires manual approval
     let executions = Arc::new(AtomicUsize::new(0));
-    let persistence = SqliteWalLogger::new(directory.join("approval.db")).map_err(io::Error::other)?;
-
-    let restart_arguments = json!({"cluster_name": "production-db"});
-    let restart_call = call("call_1", "restart_cluster", restart_arguments.clone());
+    let list_services = host_tool(
+        "list_services",
+        "List running services.",
+        json!({"type": "object", "properties": {}}),
+        |_| {
+            "Services: payment-service (OK), user-service (OK), database-cluster (HIGH LOAD)".into()
+        },
+    );
+    let counter = executions.clone();
+    let mut restart = descriptor(
+        "restart_cluster",
+        "Restart a database cluster.",
+        json!({
+            "type": "object",
+            "properties": {"cluster_name": {"type": "string"}, "force": {"type": "boolean"}},
+            "required": ["cluster_name"],
+        }),
+    );
+    restart.requires_approval = Some(true);
+    let restart_cluster = HostTool {
+        descriptor: restart,
+        handler: ToolHandler::blocking(move |_name, arguments, _cancel| {
+            counter.fetch_add(1, Ordering::SeqCst);
+            Ok(Json::String(format!(
+                "Simulated restart of '{}' with force={}.",
+                arguments["cluster_name"].as_str().unwrap_or(""),
+                arguments["force"].as_bool().unwrap_or(false)
+            )))
+        }),
+    };
 
     // Scripted host model so the example runs offline. The approved re-run asks
     // for the same tool call again, then answers once the tool has run.
-    let model = scripted(vec![
-        calls(vec![restart_call.clone()]),
-        calls(vec![restart_call]),
-        reply("The simulated restart is complete."),
-    ]);
-    let build_agent = |approved: Vec<Value>| -> Result<Agent, io::Error> {
-        // 1. Define sensitive tools that require manual approval
-        let list_services = FnTool::new(
-            "list_services",
-            "List running services.",
-            json!({"type": "object", "properties": {}}),
-            |_| Ok("Services: payment-service (OK), user-service (OK), database-cluster (HIGH LOAD)".to_string()),
-        );
-        let counter = Arc::clone(&executions);
-        let restart_cluster = FnTool::with_approval(
-            "restart_cluster",
-            "Restart a database cluster.",
-            json!({
-                "type": "object",
-                "properties": {"cluster_name": {"type": "string"}, "force": {"type": "boolean"}},
-                "required": ["cluster_name"]
-            }),
-            approved,
-            move |args| {
-                counter.fetch_add(1, Ordering::SeqCst);
-                let force = if args["force"].as_bool().unwrap_or(false) { "True" } else { "False" };
-                Ok(format!("Simulated restart of '{}' with force={force}.", args["cluster_name"].as_str().unwrap_or_default()))
-            },
-        );
-        Agent::builder(model.clone())
-            .config(RunnerConfig { wal_logger: Some(persistence.clone()), ..RunnerConfig::default() })
-            .name("ops_controller")
-            .instructions("You are an operations assistant. Always call tools immediately without asking for user confirmation in text.")
-            .tools([list_services, restart_cluster])
-            .build()
-            .map_err(io::Error::other)
+    let restart_call = || call("restart_cluster", json!({"cluster_name": "production-db"}));
+    let handlers = AgentHandlers {
+        tools: vec![list_services, restart_cluster],
+        model: Some(scripted(vec![
+            calls(vec![restart_call()]),
+            calls(vec![restart_call()]),
+            reply("The simulated restart is complete."),
+        ])),
+        ..Default::default()
     };
-    let agent = build_agent(vec![])?;
+
+    let prompt = "Execute restart_cluster for cluster_name='production-db'.";
+    let system_prompt = "You are an operations assistant. Always call tools immediately without asking for user confirmation in text.";
+    let persistence_handle = persistence.handle_id()?.to_string();
+    let request = AgentRunRequest {
+        agent_name: Some("ops_controller".into()),
+        system_prompt: Some(system_prompt.into()),
+        user_prompt: Some(prompt.into()),
+        persistence_handle: Some(persistence_handle.clone()),
+        ..Default::default()
+    };
 
     println!("=== Example 08: Interactive Approval Gates & State Snapshots ===");
-    let prompt = "Execute restart_cluster for cluster_name='production-db'.";
     println!("User: {prompt}");
 
-    // Execution will pause at restart_cluster because requires_approval is set
-    let first = agent
-        .run_with_history_events_typed(
-            "approval-demo".into(),
-            Some(agent.system_prompt().to_string()),
-            prompt.into(),
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-        )
-        .await;
     let mut saved_snapshot_id = None;
-    match first {
-        Err(CoreRunnerError::ApprovalRequired(gate)) => {
-            saved_snapshot_id = Some(gate.snapshot_id.clone());
+
+    // Execution will pause at restart_cluster because requires_approval=true
+    match client.agent_run(request, handlers.clone(), None) {
+        Ok(res) => println!("Agent answered without approval: {}", res.content),
+        Err(error) => {
+            let gate = ApprovalRequiredError::try_from(error)?;
+            let details = gate.typed_details();
+            let snapshot_id = details.snapshot_id.unwrap_or_default();
+            let action = details.action.unwrap_or_default();
             println!("1. Approval gate triggered");
-            println!("   Reason: {}", gate.reason);
-            println!("   Snapshot saved: {}", gate.snapshot_id.starts_with("snap_"));
-            println!("   Action: {}", gate.action["name"].as_str().unwrap_or_default());
-            println!("   Arguments: {}", canonical(&gate.action["arguments"]));
-            println!("   Tool executions so far: {}", executions.load(Ordering::SeqCst));
+            println!("   Reason: {}", details.reason.unwrap_or_default());
+            println!("   Snapshot saved: {}", snapshot_id.starts_with("snap_"));
+            println!("   Action: {}", action["name"].as_str().unwrap_or(""));
+            println!("   Arguments: {}", canonical(&action["arguments"]));
+            println!(
+                "   Tool executions so far: {}",
+                executions.load(Ordering::SeqCst)
+            );
+            saved_snapshot_id = Some(snapshot_id);
         }
-        Err(other) => return Err(io::Error::other(other.to_string()).into()),
-        Ok(result) => println!("Agent answered without approval: {}", result.content),
     }
 
     // 2. Inspect persisted snapshot in SQLite WAL
-    if let Some(snapshot_id) = saved_snapshot_id {
+    if let Some(snapshot_id) = saved_snapshot_id.filter(|id| !id.is_empty()) {
         println!("2. Inspecting the persisted snapshot");
-        if let Some((payload_text, revision)) = persistence.get_snapshot_with_revision(&snapshot_id).map_err(io::Error::other)? {
-            let payload: Value = serde_json::from_str(&payload_text)?;
-            println!("   Trace recorded: {}", payload["trace_id"].as_str().is_some_and(|id| !id.is_empty()));
-            println!("   Status: {}", payload["status"].as_str().unwrap_or_default());
-            println!("   Revision: {revision}");
-        }
+        let snap = persistence.get_snapshot(PersistenceSnapshotGetRequest {
+            snapshot_id: Some(snapshot_id),
+            ..Default::default()
+        })?;
+        let payload = snap.payload.unwrap_or_default();
+        let trace_recorded = payload
+            .get("trace_id")
+            .and_then(Json::as_str)
+            .is_some_and(|id| !id.is_empty());
+        println!("   Trace recorded: {trace_recorded}");
+        println!("   Status: {}", payload["status"].as_str().unwrap_or(""));
+        println!("   Revision: {}", snap.revision.unwrap_or_default());
 
         // 3. Re-run with the exact action a human approved
         println!("3. Re-running with the approved action");
-        let approved = build_agent(vec![restart_arguments])?;
-        let result = approved.run(prompt).await.map_err(io::Error::other)?;
-        println!("   Final Assistant Response: {}", result.content);
+        let approved = AgentRunRequest {
+            agent_name: Some("ops_controller".into()),
+            system_prompt: Some(system_prompt.into()),
+            user_prompt: Some(prompt.into()),
+            persistence_handle: Some(persistence_handle),
+            approved_actions: Some(vec![AgentRunRequestApprovedActionsItem {
+                name: Some("restart_cluster".into()),
+                arguments: Some([("cluster_name".to_string(), json!("production-db"))].into()),
+                ..Default::default()
+            }]),
+            ..Default::default()
+        };
+        let res = client.agent_run(approved, handlers, None)?;
+        println!("   Final Assistant Response: {}", res.content);
         println!("   Tool executions: {}", executions.load(Ordering::SeqCst));
     }
     Ok(())
+}
+
+pub fn run() -> Result<(), Box<dyn Error>> {
+    let client = IshClient::open(ClientOptions::default())?;
+    let directory = std::env::temp_dir().join(format!(
+        "ish-approval-demo-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&directory)?;
+    let persistence = PersistenceStore::create(
+        &client,
+        PersistenceCreateRequest {
+            path: Some(directory.join("approval.db").to_string_lossy().into_owned()),
+            ..Default::default()
+        },
+    )?;
+    let outcome = demo_approval(&client, &persistence);
+    persistence.close()?;
+    std::fs::remove_dir_all(&directory)?;
+    client.close()?;
+    outcome
 }

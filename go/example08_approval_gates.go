@@ -7,39 +7,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/ish-harness/ish-harness/sdks/go/ish"
 )
 
 func run08ApprovalGates() error {
-	executions := 0
-
-	// 1. Define sensitive tools that require manual approval
-	listServices := tool("list_services", "List running services.",
-		map[string]any{"type": "object", "properties": map[string]any{}},
-		func(map[string]any) (any, error) {
-			return "Services: payment-service (OK), user-service (OK), database-cluster (HIGH LOAD)", nil
-		})
-	restartCluster := tool("restart_cluster", "Restart a database cluster.",
-		map[string]any{
-			"type":       "object",
-			"properties": map[string]any{"cluster_name": map[string]any{"type": "string"}, "force": map[string]any{"type": "boolean"}},
-			"required":   []string{"cluster_name"},
-		},
-		func(args map[string]any) (any, error) {
-			executions++
-			force := "False"
-			if v, _ := args["force"].(bool); v {
-				force = "True"
-			}
-			return fmt.Sprintf("Simulated restart of '%v' with force=%s.", args["cluster_name"], force), nil
-		})
-	restartCluster.RequiresApproval = ptr(true)
-
-	restartArguments := map[string]any{"cluster_name": "production-db"}
-	restartCall := call("call_1", "restart_cluster", restartArguments)
-
-	client, err := ish.NewClient("")
+	client, err := ish.OpenIshClient(ish.ClientOptions{})
 	if err != nil {
 		return err
 	}
@@ -49,45 +23,78 @@ func run08ApprovalGates() error {
 		return err
 	}
 	defer os.RemoveAll(directory)
-	dbPath := filepath.Join(directory, "approval.db")
-	persistence, err := ish.NewPersistenceStore(client, ish.PersistenceCreateRequest{Path: &dbPath})
+	persistence, err := ish.CreatePersistenceStore(client, ish.PersistenceCreateRequest{Path: ptr(filepath.Join(directory, "approval.db"))})
 	if err != nil {
 		return err
 	}
 	defer persistence.Close()
+	return demoApproval(client, persistence)
+}
 
+func demoApproval(client ish.IshClient, persistence *ish.PersistenceStore) error {
+	var mu sync.Mutex
+	var executions []string
+
+	// 1. Define sensitive tools: the second one requires manual approval
+	listServices := hostTool("list_services", "List running services.",
+		map[string]any{"type": "object", "properties": map[string]any{}},
+		func(map[string]any) (any, error) {
+			return "Services: payment-service (OK), user-service (OK), database-cluster (HIGH LOAD)", nil
+		})
+	restartCluster := hostTool("restart_cluster", "Restart a database cluster.",
+		map[string]any{
+			"type":       "object",
+			"properties": map[string]any{"cluster_name": map[string]any{"type": "string"}, "force": map[string]any{"type": "boolean"}},
+			"required":   []string{"cluster_name"},
+		},
+		func(args map[string]any) (any, error) {
+			mu.Lock()
+			executions = append(executions, fmt.Sprint(args["cluster_name"]))
+			mu.Unlock()
+			force := false
+			if v, ok := args["force"].(bool); ok {
+				force = v
+			}
+			return fmt.Sprintf("Simulated restart of '%v' with force=%t.", args["cluster_name"], force), nil
+		})
+	restartCluster.Descriptor.RequiresApproval = ptr(true)
+
+	restartCall := call("call_1", "restart_cluster", map[string]any{"cluster_name": "production-db"})
 	// Scripted host model so the example runs offline. The approved re-run asks
 	// for the same tool call again, then answers once the tool has run.
-	request := ish.AgentRequest{
-		AgentName: ptr("ops_controller"),
-		ModelProvider: scripted(
-			callsReply(restartCall),
-			callsReply(restartCall),
-			reply("The simulated restart is complete."),
-		),
-		Instructions:      ptr("You are an operations assistant. Always call tools immediately without asking for user confirmation in text."),
-		Tools:             []ish.Tool{listServices, restartCluster},
-		PersistenceHandle: &persistence.Handle,
+	model := scripted(callsReply(restartCall), callsReply(restartCall), reply("The simulated restart is complete."))
+
+	handle, err := persistence.HandleID()
+	if err != nil {
+		return err
 	}
-	agent := ish.NewAgent(client, request)
+	prompt := "Execute restart_cluster for cluster_name='production-db'."
+	systemPrompt := "You are an operations assistant. Always call tools immediately without asking for user confirmation in text."
+	request := ish.AgentRunRequest{
+		AgentName:         ptr("ops_controller"),
+		SystemPrompt:      &systemPrompt,
+		UserPrompt:        &prompt,
+		PersistenceHandle: &handle,
+	}
+	handlers := ish.AgentHandlers{Tools: []ish.HostTool{listServices, restartCluster}, Model: model}
 
 	fmt.Println("=== Example 08: Interactive Approval Gates & State Snapshots ===")
-	prompt := "Execute restart_cluster for cluster_name='production-db'."
 	fmt.Printf("User: %s\n", prompt)
 
 	savedSnapshotID := ""
-	// Execution will pause at restart_cluster because requires_approval is set
-	res, err := agent.Run(context.Background(), prompt)
+	// Execution will pause at restart_cluster because requires_approval=true
+	res, err := client.AgentRun(context.Background(), request, handlers)
 	var gate *ish.ApprovalRequiredError
 	switch {
 	case errors.As(err, &gate):
-		savedSnapshotID = gate.SnapshotID
+		details := gate.TypedDetails()
+		savedSnapshotID = *details.SnapshotId
 		fmt.Println("1. Approval gate triggered")
-		fmt.Printf("   Reason: %s\n", gate.Reason)
-		fmt.Printf("   Snapshot saved: %t\n", strings.HasPrefix(gate.SnapshotID, "snap_"))
-		fmt.Printf("   Action: %v\n", gate.Action["name"])
-		fmt.Printf("   Arguments: %s\n", canonical(gate.Action["arguments"]))
-		fmt.Printf("   Tool executions so far: %d\n", executions)
+		fmt.Printf("   Reason: %s\n", *details.Reason)
+		fmt.Printf("   Snapshot saved: %t\n", strings.HasPrefix(*details.SnapshotId, "snap_"))
+		fmt.Printf("   Action: %v\n", details.Action["name"])
+		fmt.Printf("   Arguments: %s\n", canonical(details.Action["arguments"]))
+		fmt.Printf("   Tool executions so far: %d\n", len(executions))
 	case err != nil:
 		return err
 	default:
@@ -97,25 +104,32 @@ func run08ApprovalGates() error {
 	// 2. Inspect persisted snapshot in SQLite WAL
 	if savedSnapshotID != "" {
 		fmt.Println("2. Inspecting the persisted snapshot")
-		snap, err := persistence.GetSnapshot(ish.PersistenceSnapshotGetRequest{SnapshotId: savedSnapshotID})
+		snap, err := persistence.GetSnapshot(ish.PersistenceSnapshotGetRequest{SnapshotId: &savedSnapshotID})
 		if err != nil {
 			return err
 		}
-		if snap != nil {
-			fmt.Printf("   Trace recorded: %t\n", snap.Payload["trace_id"] != nil && snap.Payload["trace_id"] != "")
-			fmt.Printf("   Status: %v\n", snap.Payload["status"])
-			fmt.Printf("   Revision: %d\n", *snap.Revision)
-		}
+		payload := *snap.Payload
+		fmt.Printf("   Trace recorded: %t\n", payload["trace_id"] != nil && payload["trace_id"] != "")
+		fmt.Printf("   Status: %v\n", payload["status"])
+		fmt.Printf("   Revision: %d\n", *snap.Revision)
 
 		// 3. Re-run with the exact action a human approved
 		fmt.Println("3. Re-running with the approved action")
-		request.ApprovedActions = []ish.AgentRunRequestApprovedActionsItem{{Name: "restart_cluster", Arguments: restartArguments}}
-		res, err := ish.NewAgent(client, request).Run(context.Background(), prompt)
+		approved := ish.AgentRunRequest{
+			AgentName:         ptr("ops_controller"),
+			SystemPrompt:      &systemPrompt,
+			UserPrompt:        &prompt,
+			PersistenceHandle: &handle,
+			ApprovedActions: []ish.AgentRunRequestApprovedActionsItem{{
+				Name: restartCall.Name, Arguments: restartCall.Arguments.(map[string]any),
+			}},
+		}
+		res, err := client.AgentRun(context.Background(), approved, handlers)
 		if err != nil {
 			return err
 		}
 		fmt.Printf("   Final Assistant Response: %s\n", res.Content)
-		fmt.Printf("   Tool executions: %d\n", executions)
+		fmt.Printf("   Tool executions: %d\n", len(executions))
 	}
 	return nil
 }

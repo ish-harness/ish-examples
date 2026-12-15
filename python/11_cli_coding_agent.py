@@ -8,16 +8,33 @@ import asyncio
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from ish import Agent, AgentRequest, HostModelProvider, LocalSandbox, ModelResponse, ToolCall, filesystem_tools
+from ish import (
+    AgentHandlers,
+    AgentRunRequest,
+    ClientOptions,
+    IshClient,
+    ModelHandler,
+    ModelResponse,
+    Sandbox,
+    SandboxCreateRequest,
+    SandboxReadFileRequest,
+    SandboxToolsRequest,
+    ToolCall,
+)
 
 
-def scripted(*responses: ModelResponse) -> HostModelProvider:
+def scripted(*responses: ModelResponse) -> ModelHandler:
     replies = iter(responses)
-    return HostModelProvider(lambda _request: next(replies))
+
+    async def reply(request, chunks, cancellation):
+        return next(replies)
+
+    return ModelHandler.asynchronous(reply)
 
 
 async def main() -> None:
     print("=== Example 11: Sandboxed Workspace Editing ===")
+    client = await IshClient.open_async(ClientOptions())
     with TemporaryDirectory(prefix="ish_python_workspace_") as temp_dir:
         workspace = Path(temp_dir).resolve()
         (workspace / "AGENTS.md").write_text(
@@ -28,33 +45,35 @@ async def main() -> None:
             encoding="utf-8",
         )
 
-        sandbox = LocalSandbox(root_dir=workspace)
+        sandbox = await Sandbox.create_async(client, SandboxCreateRequest(root_dir=str(workspace)))
         print("1. Workspace AGENTS.md:")
-        print(await sandbox.read_file("AGENTS.md"))
+        print((await sandbox.read_file_async(SandboxReadFileRequest(path="AGENTS.md"))).output)
         print("2. Original math.py:")
-        print(await sandbox.read_file("math.py"))
+        print((await sandbox.read_file_async(SandboxReadFileRequest(path="math.py"))).output)
 
         print("3. Agent fixing math.py with the sandbox tools")
-        agent = Agent(request=AgentRequest(
+        request = AgentRunRequest(
             agent_name="cli_coding_agent",
-            model_provider=scripted(
-                ModelResponse(tool_calls=[ToolCall(name="read_file", arguments={"path": "AGENTS.md"})]),
-                ModelResponse(tool_calls=[ToolCall(name="edit_file", arguments={"path": "math.py", "target": "return a - b", "replacement": "return a + b"})]),
-                ModelResponse(tool_calls=[ToolCall(name="read_file", arguments={"path": "math.py"})]),
-                ModelResponse(content="Fixed add() in math.py and verified the change."),
-            ),
-            instructions="You are a coding agent. Follow the workspace guidelines and verify every fix.",
-            tools=filesystem_tools(sandbox).tools,
+            system_prompt="You are a coding agent. Follow the workspace guidelines and verify every fix.",
+            user_prompt="Fix the bug in math.py.",
+            tools=(await sandbox.agent_tools_async(SandboxToolsRequest())).tools,
+        )
+        handlers = AgentHandlers(model=scripted(
+            ModelResponse(tool_calls=[ToolCall(name="read_file", arguments={"path": "AGENTS.md"})]),
+            ModelResponse(tool_calls=[ToolCall(name="edit_file", arguments={"path": "math.py", "target": "return a - b", "replacement": "return a + b"})]),
+            ModelResponse(tool_calls=[ToolCall(name="read_file", arguments={"path": "math.py"})]),
+            ModelResponse(content="Fixed add() in math.py and verified the change."),
         ))
-        result = await agent.run_async("Fix the bug in math.py.")
+        result = await client.agent_run_async(request, handlers)
         print(f"   Assistant: {result.content}")
         print(f"   Tool calls: {result.tool_calls_count}")
 
         print("4. Patched math.py:")
-        print(await sandbox.read_file("math.py"))
+        print((await sandbox.read_file_async(SandboxReadFileRequest(path="math.py"))).output)
         # Release the native directory handle before TemporaryDirectory removes
         # the workspace (important on Windows).
-        sandbox.close()
+        await sandbox.close_async()
+    await client.close_async()
 
 
 if __name__ == "__main__":

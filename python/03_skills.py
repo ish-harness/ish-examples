@@ -11,63 +11,108 @@ Demonstrates:
 import asyncio
 import json
 from pathlib import Path
-from ish import Agent, AgentRequest, HostModelProvider, MemoryStore, ModelResponse, SkillCatalog, Subagent, ToolCall, tool
+
+from ish import (
+    AgentHandlers,
+    AgentRunRequest,
+    ClientOptions,
+    HostSubagent,
+    HostSubagentDescriptor,
+    HostTool,
+    IshClient,
+    MemoryAgentToolsRequest,
+    MemoryCreateRequest,
+    MemoryGetRequest,
+    MemoryPromptRequest,
+    MemoryStore,
+    MemoryStoreRequest,
+    ModelHandler,
+    ModelResponse,
+    SkillCatalog,
+    SkillsActivateRequest,
+    SkillsAddSearchPathRequest,
+    SkillsCreateRequest,
+    SkillsGetRequest,
+    SkillsListFilesRequest,
+    SkillsListRequest,
+    SkillsPromptRequest,
+    SkillsReadReferenceRequest,
+    ToolCall,
+    ToolDescriptor,
+    ToolHandler,
+)
 
 
 async def main():
     print("=== Example 03: Progressive Skills ===")
+    client = await IshClient.open_async(ClientOptions())
 
     # 1. Discover skills adhering to agentskills.io from disk
     skills_dir = Path(__file__).parent / "skills"
-    registry = SkillCatalog()
-    registry.add_search_path(path=str(skills_dir))
+    registry = await SkillCatalog.create_async(client, SkillsCreateRequest())
+    await registry.add_search_path_async(SkillsAddSearchPathRequest(path=str(skills_dir)))
 
-    loaded = registry.list()
+    loaded = (await registry.list_async(SkillsListRequest())).skills
     print(f"1. Discovered {len(loaded)} skills:")
     for name, description in loaded:
         print(f"   - {name}: {description}")
 
     # 2. Level 1 Progressive Disclosure: Render system prompt catalog
     print("2. Level 1 catalog prompt:")
-    print(registry.get_catalog_prompt())
+    print((await registry.get_catalog_prompt_async(SkillsPromptRequest())).prompt)
 
     # 3. Level 2 Progressive Disclosure: On-demand instruction inspection
     review_dir = str(skills_dir / "code-review")
-    review_content = registry.get("code-review")
+    review_content = (await registry.get_async(SkillsGetRequest(name="code-review"))).content
     print("3. Level 2 instructions preview for code-review:")
     print(review_content[:160])
 
     # 4. Level 3 Progressive Disclosure: References & Script Resources
-    refs = registry.list_files(skill_dir=review_dir, subdir="references")
+    refs = (await registry.list_files_async(SkillsListFilesRequest(skill_dir=review_dir, subdir="references"))).files
     print(f"4. Level 3 references for code-review: {json.dumps(refs)}")
-    checklist = registry.read_reference(skill_dir=review_dir, skill_name="code-review", relative_path=refs[0])
+    checklist = (await registry.read_reference_async(SkillsReadReferenceRequest(
+        skill_dir=review_dir, skill_name="code-review", relative_path=refs[0]))).content
     print(f"   {refs[0]} preview:")
     print(checklist[:180])
-    scripts = registry.list_files(skill_dir=str(skills_dir / "data-analyst"), subdir="scripts")
+    scripts = (await registry.list_files_async(SkillsListFilesRequest(
+        skill_dir=str(skills_dir / "data-analyst"), subdir="scripts"))).files
     print(f"   Level 3 scripts for data-analyst: {json.dumps(scripts)}")
 
-    # 5. Compose the loaded skill with the shared Agent inputs
-    @tool(name="run_static_analysis", description="Run AST analysis on source code.")
-    async def run_static_analysis(file_path: str) -> str:
-        return f"Static analysis for {file_path}: 0 warnings, syntax valid."
+    # 5. Compose the loaded skill with a host tool, a host subagent and scoped memory
+    async def run_static_analysis(name, arguments, cancellation):
+        return f"Static analysis for {arguments['file_path']}: 0 warnings, syntax valid."
 
-    async def security_audit_fn(code_snippet: str) -> str:
+    async def security_audit(name, arguments, cancellation):
         return "Security audit pass: No injection or buffer vulnerabilities detected."
 
-    sec_analyst = Subagent(
-        security_audit_fn,
-        name="security_analyst",
-        description="Autonomous subagent for deep security analysis.",
+    static_analysis = HostTool(
+        descriptor=ToolDescriptor(
+            name="run_static_analysis",
+            description="Run AST analysis on source code.",
+            parameters={
+                "type": "object",
+                "properties": {"file_path": {"type": "string"}},
+                "required": ["file_path"],
+            },
+        ),
+        handler=ToolHandler.asynchronous(run_static_analysis),
+    )
+    sec_analyst = HostSubagent(
+        descriptor=HostSubagentDescriptor(
+            name="security_analyst",
+            description="Autonomous subagent for deep security analysis.",
+        ),
+        handler=ToolHandler.asynchronous(security_audit),
     )
 
-    # MemoryStore remains a direct Rust-backed API. Attach its Rust-generated
-    # prompt and tools explicitly through the common Agent fields.
-    memory = MemoryStore()
-    memory.store("review_policy", "All pull requests must verify security invariants.")
-    active_review = registry.activate("code-review")
-    instructions = "\n\n".join(
-        part for part in (active_review.content, memory.get_system_prompt_block()) if part
-    )
+    # MemoryStore is a Rust-backed handle: its prompt block and tool descriptors go into the request.
+    memory = await MemoryStore.create_async(client, MemoryCreateRequest())
+    await memory.store_async(MemoryStoreRequest(
+        key="review_policy", content="All pull requests must verify security invariants."))
+    active_review = await registry.activate_async(SkillsActivateRequest(name="code-review"))
+    memory_prompt = (await memory.get_system_prompt_block_async(MemoryPromptRequest())).prompt_block
+    instructions = "\n\n".join(part for part in (active_review.content, memory_prompt) if part)
+    memory_tools = (await memory.agent_tools_async(MemoryAgentToolsRequest())).tools
 
     replies = iter([
         ModelResponse(tool_calls=[
@@ -76,22 +121,32 @@ async def main():
         ]),
         ModelResponse(content="Review complete: static analysis is clean and the security audit found no issues."),
     ])
-    agent = Agent(request=AgentRequest(
+
+    async def reply(request, chunks, cancellation):
+        return next(replies)
+
+    request = AgentRunRequest(
         agent_name="lead_reviewer",
-        model_provider=HostModelProvider(lambda _request: next(replies)),
-        tools=[run_static_analysis, *memory.agent_tools()],
-        subagents=[sec_analyst],
-        instructions=instructions,
-    ))
+        system_prompt=instructions,
+        user_prompt="Review src/main.py using the code-review skill.",
+        tools=memory_tools,
+    )
+    handlers = AgentHandlers(
+        tools=[static_analysis],
+        host_subagents=[sec_analyst],
+        model=ModelHandler.asynchronous(reply),
+    )
 
     print("5. Agent lead_reviewer composes the skill, a host tool, a host subagent and scoped memory")
-    result = await agent.run_async("Review src/main.py using the code-review skill.")
+    result = await client.agent_run_async(request, handlers)
     print(f"   Assistant: {result.content}")
     print(f"   Tool calls: {result.tool_calls_count}")
-    print(f"   Memory lookup result: {memory.get('review_policy')}")
+    recalled = (await memory.get_async(MemoryGetRequest(key="review_policy"))).value
+    print(f"   Memory lookup result: {recalled}")
 
-    memory.close()
-    registry.close()
+    await memory.close_async()
+    await registry.close_async()
+    await client.close_async()
 
 
 if __name__ == "__main__":

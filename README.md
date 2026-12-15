@@ -42,12 +42,13 @@ The other languages use the same numbering and file name pattern:
 
 ### Notes on specific examples
 
-- **01, 05, 08, 09, 10, 11** run real agents against a scripted `HostModelProvider`; the scripted replies make the tool calls, so no model or key is needed.
+- **All examples** open an explicit `IshClient` and send one typed request object per operation (`client.agent_run(request, handlers)`); every call has a blocking form and an async form in every SDK.
+- **01, 03, 04, 05, 06, 07, 08, 09, 10, 11** run real agents against a scripted host `model` handler in `AgentHandlers`; the scripted replies make the tool calls, so no model or key is needed.
 - **02 (workflows)** runs replayable durable steps, then a workflow graph with parallel branches, a bounded map and a condition loop evaluated in Rust, stored through an in-memory storage connector. The second run reuses the workflow ID and completed callbacks do not run again.
-- **04 (MCP)** starts a local MCP server over HTTP, lists its tools through an MCP client and lets an agent call one. The TypeScript example runs the server in a worker thread, because the `McpClient` constructor blocks the calling thread.
-- **05 (subagents)** gives the subagent an explicit name and description; the TypeScript SDK rejects a host subagent without a name.
-- **07 (sandbox)** In Python, `LocalSandbox` methods are coroutines and must be awaited. The other SDKs also offer synchronous forms.
-- **09 (streaming & server)** streams events in process, then serves `/health`, `/run` and `/stream` (SSE) over local HTTP. Python, TypeScript, Go, C# and Java use `AgentHttpServer`. The Rust crate exposes no `AgentHttpServer` handle (it lives behind the C ABI), so the Rust example serves the same three endpoints with a small tokio server built on the crate's `http_server` helpers.
+- **04 (MCP)** registers two tools on an `McpServer`, serves it over a local HTTP endpoint (the example's own HTTP loop passes each JSON-RPC body to `McpServer.handle`), lists the tools through an `McpClient` and lets an agent call one.
+- **05 (subagents)** registers a host subagent with an explicit name and description; its handler runs a separate agent on the same client.
+- **07 (sandbox)** uses `Sandbox` and `PermissionsManager`. Step 9 evaluates an expression with the client operation `sandbox.eval_expression`.
+- **09 (streaming & server)** streams events in process, then serves `/health`, `/run` and `/stream` (SSE) over local HTTP with `AgentHttpServer`, which every SDK opens with `open_http_server`. Streams and the server call blocking handlers.
 
 ---
 
@@ -55,12 +56,12 @@ The other languages use the same numbering and file name pattern:
 
 | Language | Version | Package |
 | :--- | :--- | :--- |
-| Python | 3.11+ | `ish-harness` 0.1.5 (PyPI) |
-| TypeScript | Node.js 22+ | `ish-harness` 0.1.5 (npm) |
-| Rust | 1.97+ | `ish-harness` crate |
-| Go | 1.26+ | `github.com/ish-harness/ish-harness/sdks/go/ish` |
-| C# | .NET 10+ | `Ish.Harness` |
-| Java | JDK 25+ | `io.github.ish-harness:ish-harness` 0.1.5 |
+| Python | 3.11+ | `ish-harness` 0.1.6 (PyPI) |
+| TypeScript | Node.js 22+ | `ish-harness` 0.1.6 (npm) |
+| Rust | 1.97+ | `ish-harness` 0.1.6 (crates.io) |
+| Go | 1.26+ | `github.com/ish-harness/ish-harness/sdks/go` v0.1.6 |
+| C# | .NET 10+ | `Ish.Harness` 0.1.6 (NuGet) |
+| Java | JDK 25+ | `io.github.ish-harness:ish-harness` 0.1.6 (Maven Central) |
 
 ### Model provider keys
 
@@ -68,42 +69,16 @@ None are needed. Every example runs offline against a scripted host model or a l
 
 ---
 
-## Using a source checkout
+## Native library
 
-The examples expect the runtime checkout next to this repository:
-
-```text
-parent/
-  ish-harness/
-  ish-examples/
-```
-
-Run these commands from the `ish-examples` directory.
+Every SDK calls the shared Rust core (`libish_core`, C ABI 4.0). The Python wheels, the npm package, the NuGet package and the Java jar bundle it, and the Rust crate links the core directly. The Go module bundles no library: build `libish_core` and set `ISH_NATIVE_LIBRARY` before running the Go examples. The same variable points any other SDK at a different build. To build the library from a checkout of [ish-harness](https://github.com/ish-harness/ish-harness):
 
 ```bash
-# Build the shared native library.
 (cd ../ish-harness && cargo build -p ish-core --release)
 export ISH_NATIVE_LIBRARY="$(cd ../ish-harness && pwd)/target/release/libish_core.dylib"
-
-# Python: create the SDK's uv environment.
-uv sync --locked --directory ../ish-harness/sdks/python --extra dev
-
-# Java: install the SDK into the local Maven repository.
-mvn -f ../ish-harness/sdks/java/pom.xml install -DskipTests
-
-# TypeScript: build the SDK, then link the examples to it.
-(cd ../ish-harness/sdks/typescript && npm ci && npm run build:native && npm run build)
-(cd typescript && npm install)
 ```
 
-What to know about this setup:
-
-- **Native library:** on Linux use `libish_core.so`; on Windows use `ish_core.dll`.
-- **Same revision:** the native library must come from the same ish-harness revision as the SDK sources. The SDKs require C ABI 3.0 (473 operations).
-- **`ISH_NATIVE_LIBRARY`:** Python, Go, C#, and Java load the library from this variable in a source checkout. Python uses `ctypes`; Go uses cgo; C# uses P/Invoke; Java uses the FFM API.
-- **TypeScript:** `npm run build:native` builds `ish-core` and copies `libish_core` into the SDK's `native/<platform>/` folder, so `ISH_NATIVE_LIBRARY` is optional.
-- **Rust:** uses the sibling crates through Cargo path dependencies.
-- **Java version:** `java/pom.xml` depends on SDK version 0.1.5, so the sibling checkout's Java SDK must be at 0.1.5.
+On Linux use `libish_core.so`; on Windows use `ish_core.dll`. The library must come from the same ish-harness revision as the SDK.
 
 ---
 
@@ -112,19 +87,8 @@ What to know about this setup:
 Install from PyPI. Example 09 also needs `httpx` for its HTTP client calls.
 
 ```bash
-pip install ish-harness==0.1.5 httpx
+pip install ish-harness==0.1.6 httpx
 python python/02_workflows.py
-```
-
-With a source checkout, set `ISH_NATIVE_LIBRARY` as shown above and run through the SDK's uv environment:
-
-```bash
-uv run --locked --project ../ish-harness/sdks/python --extra dev \
-  python python/02_workflows.py
-
-# Example 09 adds httpx for the run.
-uv run --locked --project ../ish-harness/sdks/python --extra dev --with httpx \
-  python python/09_streaming_and_server.py
 ```
 
 All Python examples:
@@ -147,7 +111,7 @@ python python/11_cli_coding_agent.py
 
 ## TypeScript (`typescript/`)
 
-Install dependencies, then run each example with Node.js 22+:
+Install `ish-harness` 0.1.6 from npm, then run each example with Node.js 22+:
 
 ```bash
 (cd typescript && npm install)
@@ -171,8 +135,6 @@ node typescript/11_cli_coding_agent.mjs
 Pass an example name such as `02_workflows`, or `all`:
 
 ```bash
-export ISH_NATIVE_LIBRARY="/absolute/path/to/libish_core.dylib"
-
 dotnet run --project csharp/IshExamples.csproj -- 02_workflows
 dotnet run --project csharp/IshExamples.csproj -- all
 ```
@@ -184,7 +146,6 @@ dotnet run --project csharp/IshExamples.csproj -- all
 The Java SDK uses the Foreign Function & Memory (FFM) API, so no JNI is involved. Run one example by its execution ID, or all of them:
 
 ```bash
-export ISH_NATIVE_LIBRARY="/absolute/path/to/libish_core.dylib"
 export MAVEN_OPTS="--enable-native-access=ALL-UNNAMED"
 
 mvn -f java/pom.xml compile exec:java@02_workflows
@@ -195,7 +156,7 @@ mvn -f java/pom.xml compile exec:java
 
 ## Rust (`rust/`)
 
-Runs directly against the workspace crates:
+Uses the `ish-harness` crate (the generated Rust SDK; the `ish` command-line tool is the separate `ish-cli` crate):
 
 ```bash
 cargo run --manifest-path rust/Cargo.toml -- 02_workflows
@@ -206,7 +167,7 @@ cargo run --manifest-path rust/Cargo.toml -- all
 
 ## Go (`go/`)
 
-The Go SDK loads the shared library through cgo. Build `ish-core` first, as shown in [Using a source checkout](#using-a-source-checkout).
+The Go module bundles no native library: set `ISH_NATIVE_LIBRARY` first (see [Native library](#native-library)).
 
 ```bash
 export ISH_NATIVE_LIBRARY="/absolute/path/to/libish_core.dylib"
@@ -219,6 +180,6 @@ export ISH_NATIVE_LIBRARY="/absolute/path/to/libish_core.dylib"
 
 ## Control plane
 
-Every SDK can start the optional ISH control plane (an HTTP/SSE service) in-process through `ControlPlaneServer`. It uses the admin API key you pass as an option or through `ISH_ADMIN_API_KEY`; with neither set, it generates one and exposes it on the server object (for example `server.admin_api_key` in Python).
+Every SDK can start the optional ISH control plane (an HTTP/SSE service) in-process through `ControlPlaneServer.create(client, request)`. Port 0 binds a free port; the admin API key needs at least 32 characters, and Rust generates one when none is given.
 
 See the [ish-harness README](https://github.com/ish-harness/ish-harness#control-plane-ish-server) for a snippet in each language.
