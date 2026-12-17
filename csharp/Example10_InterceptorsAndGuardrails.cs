@@ -9,9 +9,6 @@ namespace Ish.Examples;
 
 public static class Example10_InterceptorsAndGuardrails
 {
-    // Each SDK words the wrapper differently; the Rust policy message is the shared part.
-    private static string Violation(Exception error) => error.Message.Split("Content Policy Violation:")[1].Trim();
-
     public static async Task RunAsync()
     {
         Console.WriteLine("=== Example 10: Guardrails, Metrics & Lifecycle Callbacks ===");
@@ -31,11 +28,11 @@ public static class Example10_InterceptorsAndGuardrails
             AgentName = "secure_assistant",
             SystemPrompt = "Answer briefly using the supplied knowledge tool.",
             UserPrompt = "Explain quantum computing.",
-            LifecycleObservers = [observer],
-            Guardrails = new AgentRunRequestGuardrails
+            LifecycleObservers = [observer ?? throw new InvalidOperationException("observer missing")],
+            Guardrails = new GuardrailSet
             {
-                ToolInput = [new AgentRunRequestGuardrailsToolInputItem { BlockedKeywords = ["secret_key", "social security"] }],
-                ToolOutput = [new AgentRunRequestGuardrailsToolOutputItem { BlockedKeywords = ["restricted"] }],
+                ToolInput = [new GuardrailRules { BlockedKeywords = ["secret_key", "social security"] }],
+                ToolOutput = [new GuardrailRules { BlockedKeywords = ["restricted"] }],
             },
         };
         var handlers = new AgentHandlers
@@ -47,7 +44,7 @@ public static class Example10_InterceptorsAndGuardrails
                 return JsonSerializer.SerializeToElement<object?>(null);
             }),
             Model = Scripted(
-                Calls(Call("search_knowledge", new { topic = "quantum computing" })),
+                Calls(Call("call_1", "search_knowledge", new { topic = "quantum computing" })),
                 Reply("Quantum computing uses qubits.")),
         };
         var result = await client.AgentRunAsync(request, handlers);
@@ -61,9 +58,9 @@ public static class Example10_InterceptorsAndGuardrails
         {
             AgentName = "guardrail_input_check",
             UserPrompt = "Search for the supplied topic.",
-            Guardrails = new AgentRunRequestGuardrails
+            Guardrails = new GuardrailSet
             {
-                ToolInput = [new AgentRunRequestGuardrailsToolInputItem { BlockedKeywords = ["secret_key"] }],
+                ToolInput = [new GuardrailRules { BlockedKeywords = ["secret_key"] }],
             },
         };
         try
@@ -71,22 +68,22 @@ public static class Example10_InterceptorsAndGuardrails
             await client.AgentRunAsync(blockedInput, new AgentHandlers
             {
                 Tools = [searchKnowledge],
-                Model = Scripted(Calls(Call("search_knowledge", new { topic = "secret_key" }))),
+                Model = Scripted(Calls(Call("call_2", "search_knowledge", new { topic = "secret_key" }))),
             });
             Console.WriteLine("2. NOT BLOCKED");
         }
         catch (GuardrailViolationException error)
         {
-            Console.WriteLine($"2. Rust guardrail rejected the tool input: {Violation(error)}");
+            Console.WriteLine($"2. Rust guardrail rejected the tool input: {error.Message}");
         }
 
         var blockedOutput = new AgentRunRequest
         {
             AgentName = "guardrail_output_check",
             UserPrompt = "Read the vault entry.",
-            Guardrails = new AgentRunRequestGuardrails
+            Guardrails = new GuardrailSet
             {
-                ToolOutput = [new AgentRunRequestGuardrailsToolOutputItem { BlockedKeywords = ["restricted"] }],
+                ToolOutput = [new GuardrailRules { BlockedKeywords = ["restricted"] }],
             },
         };
         try
@@ -94,13 +91,13 @@ public static class Example10_InterceptorsAndGuardrails
             await client.AgentRunAsync(blockedOutput, new AgentHandlers
             {
                 Tools = [readVault],
-                Model = Scripted(Calls(Call("read_vault", new { entry = "alpha" }))),
+                Model = Scripted(Calls(Call("call_3", "read_vault", new { entry = "alpha" }))),
             });
             Console.WriteLine("3. NOT BLOCKED");
         }
         catch (GuardrailViolationException error)
         {
-            Console.WriteLine($"3. Rust guardrail rejected the tool output: {Violation(error)}");
+            Console.WriteLine($"3. Rust guardrail rejected the tool output: {error.Message}");
         }
     }
 }

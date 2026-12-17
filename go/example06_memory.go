@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,7 +10,7 @@ import (
 )
 
 func run06Memory() error {
-	client, err := ish.OpenIshClient(ish.ClientOptions{})
+	client, err := ish.NewIshClient(ish.ClientOptions{})
 	if err != nil {
 		return err
 	}
@@ -33,7 +32,7 @@ func demoScopedMemory(client ish.IshClient) error {
 
 	// MemoryStore is process-local. Use a separate durable workflow or
 	// application storage layer when memories must survive process restarts.
-	store, err := ish.CreateMemoryStore(client, ish.MemoryCreateRequest{})
+	store, err := ish.MemoryStore{}.Create(client, ish.MemoryCreateRequest{})
 	if err != nil {
 		return err
 	}
@@ -69,7 +68,7 @@ func demoScopedMemory(client ish.IshClient) error {
 		return err
 	}
 	for _, r := range found.Results {
-		fmt.Printf("   Found [%s] %s = %s\n", strings.ToUpper(r.Scope), r.Key, r.Content)
+		fmt.Printf("   Found [%s] %s = %s\n", strings.ToUpper(val(r.Scope)), val(r.Key), val(r.Content))
 	}
 
 	// 4. Integrate memory through the request fields; a scripted model uses the memory tools
@@ -80,20 +79,17 @@ func demoScopedMemory(client ish.IshClient) error {
 	}
 	names := make([]string, 0, len(memoryTools.Tools))
 	for _, item := range memoryTools.Tools {
-		names = append(names, item.Name)
+		names = append(names, val(item.Name))
 	}
 	fmt.Printf("   Agent tools: %s\n", strings.Join(names, ", "))
-	tools, err := convert[[]ish.ToolDescriptor](memoryTools.Tools)
-	if err != nil {
-		return err
-	}
+	tools := memoryTools.Tools
 	promptBlock, err := store.GetSystemPromptBlock(ish.MemoryPromptRequest{})
 	if err != nil {
 		return err
 	}
 	parts := []string{"You are an assistant with scoped memory. Always call recall_memory to look up user preferences before answering."}
-	if promptBlock.PromptBlock != "" {
-		parts = append(parts, promptBlock.PromptBlock)
+	if val(promptBlock.PromptBlock) != "" {
+		parts = append(parts, val(promptBlock.PromptBlock))
 	}
 	prompt := "What is my preferred output format?"
 	request := ish.AgentRunRequest{
@@ -110,12 +106,12 @@ func demoScopedMemory(client ish.IshClient) error {
 		reply("Your preferred output format is bullet points with LaTeX math."),
 	)}
 	fmt.Printf("   User: %s\n", prompt)
-	result, err := client.AgentRun(context.Background(), request, handlers)
+	result, err := client.AgentRun(request, handlers, nil)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("   Assistant: %s\n", result.Content)
-	fmt.Printf("   Tool calls: %d\n", result.ToolCallsCount)
+	fmt.Printf("   Assistant: %s\n", val(result.Content))
+	fmt.Printf("   Tool calls: %d\n", val(result.ToolCallsCount))
 	persisted, err := store.Get(ish.MemoryGetRequest{Key: ptr("last_question"), Scope: ptr("thread")})
 	if err != nil {
 		return err
@@ -132,7 +128,7 @@ func demoAgentsMd(client ish.IshClient, directory string) error {
 	if err := os.WriteFile(file, []byte("# Project Conventions\n\n- All API endpoints must return ISO 8601 timestamps.\n- Use async def for all I/O calls.\n"), 0o644); err != nil {
 		return err
 	}
-	repoMem, err := ish.CreateAgentsMdMemory(client, ish.AgentsMdCreateRequest{Path: &file})
+	repoMem, err := ish.AgentsMdMemory{}.Create(client, ish.AgentsMdCreateRequest{Path: &file})
 	if err != nil {
 		return err
 	}
@@ -142,7 +138,7 @@ func demoAgentsMd(client ish.IshClient, directory string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Println(loaded.Content)
+	fmt.Println(val(loaded.Content))
 
 	// Record newly learned pitfall
 	fmt.Println("2. Recording new pitfall observed during execution...")
@@ -158,6 +154,6 @@ func demoAgentsMd(client ish.IshClient, directory string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Println(updated.Content)
+	fmt.Println(val(updated.Content))
 	return nil
 }

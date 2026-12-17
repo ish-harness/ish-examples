@@ -99,7 +99,7 @@ async function runOnboarding(client, directory) {
   const workflow = await DurableWorkflow.createAsync(
     client,
     { path: join(directory, "workflow.db") },
-    { workflowId: "wf_onboarding_ada_001" },
+    { workflow_id: "wf_onboarding_ada_001" },
   );
   const handlers = {
     fetch_user: ToolHandler.asynchronous(fetchUser),
@@ -109,10 +109,10 @@ async function runOnboarding(client, directory) {
   try {
     console.log("PART 1: Durable onboarding pipeline with step memoization");
     const run1 = await workflow.runGraphAsync({ graph, initial_state: { user_id: "usr_ada" } }, handlers);
-    console.log(`Run 1 report: ${run1.state.report}`);
+    console.log(`Run 1 report: ${/** @type {Record<string, any>} */ (run1.state).report}`);
     console.log(`Step invocations after run 1: ${counts()}`);
     const run2 = await workflow.runGraphAsync({ graph, initial_state: { user_id: "usr_ada" } }, handlers);
-    console.log(`Run 2 report: ${run2.state.report}`);
+    console.log(`Run 2 report: ${/** @type {Record<string, any>} */ (run2.state).report}`);
     console.log(`Step invocations after replay: ${counts()}`);
   } finally {
     await workflow.closeAsync();
@@ -166,15 +166,16 @@ async function runControlFlowExample(client) {
   const graph = builder.build({}).graph;
   builder.close();
 
-  const workflow = DurableWorkflow.borrow(client, store.handleId(), { workflowId: "wf-control-flow-example" });
+  const workflow = DurableWorkflow.borrow(client, store.handleId(), { workflow_id: "wf-control-flow-example" });
   const initial = { items: ["a", "b", "c"], score: 0 };
   const request = { graph, initial_state: initial };
   const first = await workflow.runGraphAsync(request, handlers);
   const callsAfterFirst = calls.length;
   const replay = await workflow.runGraphAsync(request, handlers);
-  if (canonical(first.state.mapped) !== canonical(["a", "b", "c"])) throw new Error("unexpected mapped state");
-  if (canonical(first.state.ordered) !== canonical(["left", "right"])) throw new Error("unexpected ordered state");
-  if (first.state.score !== 1) throw new Error("unexpected score");
+  const state = /** @type {Record<string, any>} */ (first.state);
+  if (canonical(state.mapped) !== canonical(["a", "b", "c"])) throw new Error("unexpected mapped state");
+  if (canonical(state.ordered) !== canonical(["left", "right"])) throw new Error("unexpected ordered state");
+  if (state.score !== 1) throw new Error("unexpected score");
   if (canonical(replay.state) !== canonical(first.state) || calls.length !== callsAfterFirst) {
     throw new Error("durable workflow replay re-executed completed callbacks");
   }

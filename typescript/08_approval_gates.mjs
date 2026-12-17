@@ -47,7 +47,7 @@ const TOOLS = [
   },
 ];
 
-const RESTART_CALL = { name: "restart_cluster", arguments: { cluster_name: "production-db" } };
+const RESTART_CALL = { id: "call_1", name: "restart_cluster", arguments: { cluster_name: "production-db" } };
 
 async function demoApproval(client, persistence) {
   // Scripted host model so the example runs offline. The approved re-run asks
@@ -71,6 +71,7 @@ async function demoApproval(client, persistence) {
   console.log(`User: ${prompt}`);
 
   let savedSnapshotId = null;
+  let savedAction = null;
 
   try {
     // Execution will pause at restart_cluster because requires_approval=true
@@ -79,10 +80,11 @@ async function demoApproval(client, persistence) {
   } catch (gate) {
     if (!(gate instanceof ApprovalRequiredError)) throw gate;
     const details = gate.typedDetails();
-    savedSnapshotId = details.snapshotId;
+    savedSnapshotId = details.snapshot_id;
+    savedAction = details.action;
     console.log("1. Approval gate triggered");
     console.log(`   Reason: ${details.reason}`);
-    console.log(`   Snapshot saved: ${String(details.snapshotId.startsWith("snap_"))}`);
+    console.log(`   Snapshot saved: ${String(details.snapshot_id.startsWith("snap_"))}`);
     console.log(`   Action: ${details.action.name}`);
     console.log(`   Arguments: ${canonical(details.action.arguments)}`);
     console.log(`   Tool executions so far: ${executions.length}`);
@@ -103,7 +105,7 @@ async function demoApproval(client, persistence) {
       system_prompt: request.system_prompt,
       user_prompt: prompt,
       persistence_handle: persistence.handleId(),
-      approved_actions: [{ name: RESTART_CALL.name, arguments: RESTART_CALL.arguments }],
+      approved_actions: [savedAction],
     };
     const res = await client.agentRunAsync(approved, handlers);
     console.log(`   Final Assistant Response: ${res.content}`);

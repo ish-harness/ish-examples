@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,7 +10,7 @@ import (
 
 func run11CliCodingAgent() error {
 	fmt.Println("=== Example 11: Sandboxed Workspace Editing ===")
-	client, err := ish.OpenIshClient(ish.ClientOptions{})
+	client, err := ish.NewIshClient(ish.ClientOptions{})
 	if err != nil {
 		return err
 	}
@@ -32,7 +31,7 @@ func run11CliCodingAgent() error {
 		return err
 	}
 
-	sandbox, err := ish.CreateSandbox(client, ish.SandboxCreateRequest{RootDir: &workspace})
+	sandbox, err := ish.Sandbox{}.Create(client, ish.SandboxCreateRequest{RootDir: &workspace})
 	if err != nil {
 		return err
 	}
@@ -43,23 +42,20 @@ func run11CliCodingAgent() error {
 	if err != nil {
 		return err
 	}
-	fmt.Println(guidelines.Output)
+	fmt.Println(val(guidelines.Output))
 	fmt.Println("2. Original math.py:")
 	original, err := sandbox.ReadFile(ish.SandboxReadFileRequest{Path: ptr("math.py")})
 	if err != nil {
 		return err
 	}
-	fmt.Println(original.Output)
+	fmt.Println(val(original.Output))
 
 	fmt.Println("3. Agent fixing math.py with the sandbox tools")
 	fsTools, err := sandbox.AgentTools(ish.SandboxToolsRequest{})
 	if err != nil {
 		return err
 	}
-	tools, err := convert[[]ish.ToolDescriptor](fsTools.Tools)
-	if err != nil {
-		return err
-	}
+	tools := fsTools.Tools
 	request := ish.AgentRunRequest{
 		AgentName:    ptr("cli_coding_agent"),
 		SystemPrompt: ptr("You are a coding agent. Follow the workspace guidelines and verify every fix."),
@@ -72,18 +68,18 @@ func run11CliCodingAgent() error {
 		callsReply(call("call_3", "read_file", map[string]any{"path": "math.py"})),
 		reply("Fixed add() in math.py and verified the change."),
 	)}
-	result, err := client.AgentRun(context.Background(), request, handlers)
+	result, err := client.AgentRun(request, handlers, nil)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("   Assistant: %s\n", result.Content)
-	fmt.Printf("   Tool calls: %d\n", result.ToolCallsCount)
+	fmt.Printf("   Assistant: %s\n", val(result.Content))
+	fmt.Printf("   Tool calls: %d\n", val(result.ToolCallsCount))
 
 	fmt.Println("4. Patched math.py:")
 	patched, err := sandbox.ReadFile(ish.SandboxReadFileRequest{Path: ptr("math.py")})
 	if err != nil {
 		return err
 	}
-	fmt.Println(patched.Output)
+	fmt.Println(val(patched.Output))
 	return nil
 }

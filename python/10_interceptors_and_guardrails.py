@@ -12,9 +12,9 @@ import json
 from ish import (
     AgentHandlers,
     AgentRunRequest,
-    AgentRunRequestGuardrails,
-    AgentRunRequestGuardrailsToolInputItem,
-    AgentRunRequestGuardrailsToolOutputItem,
+    GuardrailSet,
+    GuardrailRules,
+    GuardrailRules,
     ClientOptions,
     GuardrailViolationError,
     HostTool,
@@ -67,11 +67,6 @@ def scripted(*responses: ModelResponse) -> ModelHandler:
     return ModelHandler.asynchronous(reply)
 
 
-def violation(error: GuardrailViolationError) -> str:
-    # Each SDK words the wrapper differently; the Rust policy message is the shared part.
-    return str(error).split("Content Policy Violation:", 1)[1].strip()
-
-
 async def main() -> None:
     print("=== Example 10: Guardrails, Metrics & Lifecycle Callbacks ===")
     client = await IshClient.open_async(ClientOptions())
@@ -82,21 +77,22 @@ async def main() -> None:
         events.append(request.event)
 
     observer = (await metrics.observer_async(MetricsObserverRequest())).observer
+    assert observer is not None
     request = AgentRunRequest(
         agent_name="secure_assistant",
         system_prompt="Answer briefly using the supplied knowledge tool.",
         user_prompt="Explain quantum computing.",
         lifecycle_observers=[observer],
-        guardrails=AgentRunRequestGuardrails(
-            tool_input=[AgentRunRequestGuardrailsToolInputItem(blocked_keywords=["secret_key", "social security"])],
-            tool_output=[AgentRunRequestGuardrailsToolOutputItem(blocked_keywords=["restricted"])],
+        guardrails=GuardrailSet(
+            tool_input=[GuardrailRules(blocked_keywords=["secret_key", "social security"])],
+            tool_output=[GuardrailRules(blocked_keywords=["restricted"])],
         ),
     )
     handlers = AgentHandlers(
         tools=[SEARCH_KNOWLEDGE],
         lifecycle=LifecycleHandler.asynchronous(observe),
         model=scripted(
-            ModelResponse(tool_calls=[ToolCall(name="search_knowledge", arguments={"topic": "quantum computing"})]),
+            ModelResponse(tool_calls=[ToolCall(id="call_1", name="search_knowledge", arguments={"topic": "quantum computing"})]),
             ModelResponse(content="Quantum computing uses qubits."),
         ),
     )
@@ -110,32 +106,32 @@ async def main() -> None:
     blocked_input = AgentRunRequest(
         agent_name="guardrail_input_check",
         user_prompt="Search for the supplied topic.",
-        guardrails=AgentRunRequestGuardrails(
-            tool_input=[AgentRunRequestGuardrailsToolInputItem(blocked_keywords=["secret_key"])]),
+        guardrails=GuardrailSet(
+            tool_input=[GuardrailRules(blocked_keywords=["secret_key"])]),
     )
     try:
         await client.agent_run_async(blocked_input, AgentHandlers(
             tools=[SEARCH_KNOWLEDGE],
-            model=scripted(ModelResponse(tool_calls=[ToolCall(name="search_knowledge", arguments={"topic": "secret_key"})])),
+            model=scripted(ModelResponse(tool_calls=[ToolCall(id="call_2", name="search_knowledge", arguments={"topic": "secret_key"})])),
         ))
         print("2. NOT BLOCKED")
     except GuardrailViolationError as error:
-        print(f"2. Rust guardrail rejected the tool input: {violation(error)}")
+        print(f"2. Rust guardrail rejected the tool input: {error}")
 
     blocked_output = AgentRunRequest(
         agent_name="guardrail_output_check",
         user_prompt="Read the vault entry.",
-        guardrails=AgentRunRequestGuardrails(
-            tool_output=[AgentRunRequestGuardrailsToolOutputItem(blocked_keywords=["restricted"])]),
+        guardrails=GuardrailSet(
+            tool_output=[GuardrailRules(blocked_keywords=["restricted"])]),
     )
     try:
         await client.agent_run_async(blocked_output, AgentHandlers(
             tools=[READ_VAULT],
-            model=scripted(ModelResponse(tool_calls=[ToolCall(name="read_vault", arguments={"entry": "alpha"})])),
+            model=scripted(ModelResponse(tool_calls=[ToolCall(id="call_3", name="read_vault", arguments={"entry": "alpha"})])),
         ))
         print("3. NOT BLOCKED")
     except GuardrailViolationError as error:
-        print(f"3. Rust guardrail rejected the tool output: {violation(error)}")
+        print(f"3. Rust guardrail rejected the tool output: {error}")
 
     await metrics.close_async()
     await client.close_async()

@@ -35,11 +35,6 @@ function scripted(...responses) {
   return ModelHandler.asynchronous(async () => replies.shift());
 }
 
-// Each SDK words the wrapper differently; the Rust policy message is the shared part.
-function violation(error) {
-  return error.message.split("Content Policy Violation:")[1].trim();
-}
-
 async function main() {
   console.log("=== Example 10: Guardrails, Metrics & Lifecycle Callbacks ===");
   const client = await IshClient.openAsync({});
@@ -65,7 +60,7 @@ async function main() {
     tools: [SEARCH_KNOWLEDGE],
     lifecycle: LifecycleHandler.asynchronous(observe),
     model: scripted(
-      { tool_calls: [{ name: "search_knowledge", arguments: { topic: "quantum computing" } }] },
+      { tool_calls: [{ id: "call_1", name: "search_knowledge", arguments: { topic: "quantum computing" } }] },
       { content: "Quantum computing uses qubits." },
     ),
   };
@@ -84,12 +79,12 @@ async function main() {
   try {
     await client.agentRunAsync(blockedInput, {
       tools: [SEARCH_KNOWLEDGE],
-      model: scripted({ tool_calls: [{ name: "search_knowledge", arguments: { topic: "secret_key" } }] }),
+      model: scripted({ tool_calls: [{ id: "call_2", name: "search_knowledge", arguments: { topic: "secret_key" } }] }),
     });
     console.log("2. NOT BLOCKED");
   } catch (error) {
     if (!(error instanceof GuardrailViolationError)) throw error;
-    console.log(`2. Rust guardrail rejected the tool input: ${violation(error)}`);
+    console.log(`2. Rust guardrail rejected the tool input: ${error.message}`);
   }
 
   const blockedOutput = {
@@ -100,12 +95,12 @@ async function main() {
   try {
     await client.agentRunAsync(blockedOutput, {
       tools: [READ_VAULT],
-      model: scripted({ tool_calls: [{ name: "read_vault", arguments: { entry: "alpha" } }] }),
+      model: scripted({ tool_calls: [{ id: "call_3", name: "read_vault", arguments: { entry: "alpha" } }] }),
     });
     console.log("3. NOT BLOCKED");
   } catch (error) {
     if (!(error instanceof GuardrailViolationError)) throw error;
-    console.log(`3. Rust guardrail rejected the tool output: ${violation(error)}`);
+    console.log(`3. Rust guardrail rejected the tool output: ${error.message}`);
   }
 
   await metrics.closeAsync();

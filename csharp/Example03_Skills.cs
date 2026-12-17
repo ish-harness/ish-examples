@@ -19,7 +19,7 @@ public static class Example03_Skills
         using var registry = await SkillCatalog.CreateAsync(client, new SkillsCreateRequest());
         await registry.AddSearchPathAsync(new SkillsAddSearchPathRequest { Path = skillsDir });
 
-        var loaded = (await registry.ListAsync(new SkillsListRequest())).Skills;
+        var loaded = (await registry.ListAsync(new SkillsListRequest())).Skills ?? [];
         Console.WriteLine($"1. Discovered {loaded.Count} skills:");
         foreach (var entry in loaded) Console.WriteLine($"   - {entry[0]}: {entry[1]}");
 
@@ -34,12 +34,12 @@ public static class Example03_Skills
         Console.WriteLine(Preview(reviewContent!, 160));
 
         // 4. Level 3 Progressive Disclosure: References & Script Resources
-        var refs = (await registry.ListFilesAsync(new SkillsListFilesRequest { SkillDir = reviewDir, Subdir = "references" })).Files;
+        var refs = (await registry.ListFilesAsync(new SkillsListFilesRequest { SkillDir = reviewDir, Subdir = "references" })).Files ?? [];
         Console.WriteLine($"4. Level 3 references for code-review: {JsonList(refs)}");
-        var checklist = (await registry.ReadReferenceAsync(new SkillsReadReferenceRequest { SkillDir = reviewDir, SkillName = "code-review", RelativePath = refs[0] })).Content;
+        var checklist = (await registry.ReadReferenceAsync(new SkillsReadReferenceRequest { SkillDir = reviewDir, SkillName = "code-review", RelativePath = refs[0] })).Content ?? "";
         Console.WriteLine($"   {refs[0]} preview:");
         Console.WriteLine(Preview(checklist, 180));
-        var scripts = (await registry.ListFilesAsync(new SkillsListFilesRequest { SkillDir = Path.Combine(skillsDir, "data-analyst"), Subdir = "scripts" })).Files;
+        var scripts = (await registry.ListFilesAsync(new SkillsListFilesRequest { SkillDir = Path.Combine(skillsDir, "data-analyst"), Subdir = "scripts" })).Files ?? [];
         Console.WriteLine($"   Level 3 scripts for data-analyst: {JsonList(scripts)}");
 
         // 5. Compose the loaded skill with a host tool, a host subagent and scoped memory
@@ -54,13 +54,13 @@ public static class Example03_Skills
         await memory.StoreAsync(new MemoryStoreRequest { Key = "review_policy", Content = "All pull requests must verify security invariants." });
         var activeReview = await registry.ActivateAsync(new SkillsActivateRequest { Name = "code-review" });
         var memoryPrompt = (await memory.GetSystemPromptBlockAsync(new MemoryPromptRequest())).PromptBlock;
-        var instructions = string.Join("\n\n", new[] { activeReview.Content, memoryPrompt }.Where(part => part.Length > 0));
-        var memoryTools = Descriptors((await memory.AgentToolsAsync(new MemoryAgentToolsRequest())).Tools);
+        var instructions = string.Join("\n\n", new[] { activeReview.Content, memoryPrompt }.Where(part => !string.IsNullOrEmpty(part)));
+        var memoryTools = (await memory.AgentToolsAsync(new MemoryAgentToolsRequest())).Tools;
 
         var model = Scripted(
             Calls(
-                Call("run_static_analysis", new { file_path = "src/main.py" }),
-                Call("task", new { subagent_name = "security_analyst", prompt = "Audit src/main.py" })),
+                Call("call_1", "run_static_analysis", new { file_path = "src/main.py" }),
+                Call("call_2", "task", new { subagent_name = "security_analyst", prompt = "Audit src/main.py" })),
             Reply("Review complete: static analysis is clean and the security audit found no issues."));
         var request = new AgentRunRequest
         {

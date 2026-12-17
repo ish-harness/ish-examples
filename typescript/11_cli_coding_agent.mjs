@@ -35,9 +35,9 @@ async function main(workspace) {
   };
   const handlers = {
     model: scripted(
-      { tool_calls: [{ name: "read_file", arguments: { path: "AGENTS.md" } }] },
-      { tool_calls: [{ name: "edit_file", arguments: { path: "math.py", target: "return a - b", replacement: "return a + b" } }] },
-      { tool_calls: [{ name: "read_file", arguments: { path: "math.py" } }] },
+      { tool_calls: [{ id: "call_1", name: "read_file", arguments: { path: "AGENTS.md" } }] },
+      { tool_calls: [{ id: "call_2", name: "edit_file", arguments: { path: "math.py", target: "return a - b", replacement: "return a + b" } }] },
+      { tool_calls: [{ id: "call_3", name: "read_file", arguments: { path: "math.py" } }] },
       { content: "Fixed add() in math.py and verified the change." },
     ),
   };

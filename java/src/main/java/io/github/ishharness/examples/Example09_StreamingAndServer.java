@@ -11,11 +11,12 @@ import io.github.ishharness.AgentStream;
 import io.github.ishharness.ClientOptions;
 import io.github.ishharness.HostTool;
 import io.github.ishharness.HttpServerOpenRequest;
-import io.github.ishharness.HttpServerOpenRequestHandlersItem;
+import io.github.ishharness.ServerHandler;
 import io.github.ishharness.HttpServerOptions;
 import io.github.ishharness.HttpServerStartRequest;
 import io.github.ishharness.HttpServerStopRequest;
 import io.github.ishharness.IshClient;
+import io.github.ishharness.StreamEvent;
 import io.github.ishharness.ToolDescriptor;
 import io.github.ishharness.ToolHandler;
 import java.net.URI;
@@ -40,18 +41,15 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class Example09_StreamingAndServer {
     // 1. Custom tool (a stream and the HTTP server call blocking handlers)
-    private static final HostTool SYSTEM_LOAD_TOOL = new HostTool(
-        new ToolDescriptor()
-            .withName("get_system_load")
-            .withDescription("Check current system CPU and memory load.")
-            .withParameters(object("{\"type\": \"object\", \"properties\": {}}")),
-        ToolHandler.blocking((name, arguments, cancel) ->
+    private static final HostTool SYSTEM_LOAD_TOOL = new HostTool()
+        .withDescriptor(descriptor("get_system_load", "Check current system CPU and memory load.", "{\"type\": \"object\", \"properties\": {}}"))
+        .withHandler(ToolHandler.blocking((name, arguments, cancel) ->
             text("CPU: 18.4%, Memory: 6.2GB / 32GB, Active Goroutines/Tasks: 42")));
 
     private static final AgentHandlers HANDLERS = new AgentHandlers()
         .withTools(List.of(SYSTEM_LOAD_TOOL))
         .withModel(scripted(
-            calls(call("get_system_load", Map.of())),
+            calls(call("call_1", "get_system_load", Map.of())),
             reply("CPU load is 18.4% and memory use is 6.2GB of 32GB."),
             reply("15 * 8 is 120."),
             reply("Bonjour !")));
@@ -71,13 +69,13 @@ public final class Example09_StreamingAndServer {
 
         int tokenCount = 0;
         try (AgentStream stream = client.agentStream(agentRequest(prompt), HANDLERS, null)) {
-            for (Map<String, JsonNode> event : stream) {
-                String type = event.get("event_type").asText();
+            for (StreamEvent event : stream) {
+                String type = event.getEventType();
                 if (type.equals("token")) {
-                    System.out.println("   Event: token " + event.get("data").asText());
+                    System.out.println("   Event: token " + event.getData().asText());
                     tokenCount++;
                 } else if (type.equals("tool_start") || type.equals("tool_end")) {
-                    System.out.println("   Event: " + type + " " + event.get("data").path("name").asText());
+                    System.out.println("   Event: " + type + " " + event.getData().path("name").asText());
                 } else if (type.equals("done")) {
                     System.out.println("   Event: done");
                 }
@@ -95,7 +93,7 @@ public final class Example09_StreamingAndServer {
         // feed GET /stream one event at a time.
         ToolHandler run = ToolHandler.blocking((name, arguments, cancel) -> {
             var result = client.agentRun(agentRequest(arguments.get("prompt").asText()), HANDLERS, null);
-            return node(Map.of("content", result.content(), "trace_id", result.traceId()));
+            return node(Map.of("content", result.getContent(), "trace_id", result.getTraceId()));
         });
         ToolHandler streamOpen = ToolHandler.blocking((name, arguments, cancel) -> {
             streams.put(arguments.get("request_id").asText(),
@@ -104,7 +102,7 @@ public final class Example09_StreamingAndServer {
         });
         ToolHandler streamNext = ToolHandler.blocking((name, arguments, cancel) -> {
             var event = streams.get(arguments.get("request_id").asText()).next();
-            List<Object> events = new ArrayList<>();
+            List<StreamEvent> events = new ArrayList<>();
             event.ifPresent(events::add);
             return node(Map.of("events", events, "done", event.isEmpty()));
         });
@@ -115,10 +113,10 @@ public final class Example09_StreamingAndServer {
 
         try (AgentHttpServer server = client.openHttpServer(
             new HttpServerOpenRequest()
-                .withHandlers(List.of(HttpServerOpenRequestHandlersItem.RUN, HttpServerOpenRequestHandlersItem.STREAM))
+                .withHandlers(List.of(ServerHandler.RUN, ServerHandler.STREAM))
                 .withOptions(new HttpServerOptions().withHost("127.0.0.1").withPort(0L)),
             Map.of("run", run, "stream", streamOpen, "stream_next", streamNext, "stream_close", streamClose))) {
-            long port = server.start(new HttpServerStartRequest()).port().orElseThrow();
+            long port = server.start(new HttpServerStartRequest()).getPort();
             try {
                 HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
                 String base = "http://127.0.0.1:" + port;

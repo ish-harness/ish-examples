@@ -4,7 +4,7 @@ Demonstrates:
 - A bounded Sandbox that prevents path traversal attacks
 - Built-in filesystem tools: read_file, write_file, edit_file, delete, ls, glob, grep, execute
 - An agent that drives those tools through a scripted host model
-- In-process mathematical and data-transformation evaluation (the sandbox.eval_expression operation)
+- In-process mathematical and data-transformation evaluation (CodeEvaluator)
 - Declarative permission rules (PermissionsManager; allow/deny policies with glob matching)
 """
 import asyncio
@@ -15,6 +15,7 @@ from ish import (
     AgentHandlers,
     AgentRunRequest,
     ClientOptions,
+    CodeEvaluator,
     IshClient,
     ModelHandler,
     ModelResponse,
@@ -52,8 +53,8 @@ async def main(sandbox_dir: Path):
 
     # 1. Create the sandbox and retrieve its tools
     sandbox = await Sandbox.create_async(client, SandboxCreateRequest(root_dir=str(sandbox_dir)))
-    fs_tools = (await sandbox.agent_tools_async(SandboxToolsRequest())).tools
-    print(f"1. Loaded {len(fs_tools)} filesystem tools: {', '.join(item['name'] for item in fs_tools)}")
+    fs_tools = (await sandbox.agent_tools_async(SandboxToolsRequest())).tools or []
+    print(f"1. Loaded {len(fs_tools)} filesystem tools: {', '.join(item.name or '' for item in fs_tools)}")
 
     # 2. Write and Read a file
     print("2. Writing 'config.json' inside sandbox:")
@@ -96,8 +97,8 @@ async def main(sandbox_dir: Path):
         tools=fs_tools,
     )
     handlers = AgentHandlers(model=scripted(
-        ModelResponse(tool_calls=[ToolCall(name="write_file", arguments={"path": "notes.txt", "content": "Written by the agent."})]),
-        ModelResponse(tool_calls=[ToolCall(name="read_file", arguments={"path": "notes.txt"})]),
+        ModelResponse(tool_calls=[ToolCall(id="call_1", name="write_file", arguments={"path": "notes.txt", "content": "Written by the agent."})]),
+        ModelResponse(tool_calls=[ToolCall(id="call_2", name="read_file", arguments={"path": "notes.txt"})]),
         ModelResponse(content="I saved and re-read notes.txt."),
     ))
     result = await client.agent_run_async(request, handlers)
@@ -106,9 +107,11 @@ async def main(sandbox_dir: Path):
     print(f"   notes.txt -> {(await sandbox.read_file_async(SandboxReadFileRequest(path='notes.txt'))).output}")
 
     # 9. In-process evaluation
-    print("9. In-process code evaluation with sandbox.eval_expression:")
-    evaluated = await client.sandbox_eval_expression_async(
+    print("9. In-process code evaluation with CodeEvaluator:")
+    evaluator = CodeEvaluator(client)
+    evaluated = await evaluator.eval_code_async(
         SandboxEvalExpressionRequest(code="sum([x**2 for x in range(1, 11)])"))
+    await evaluator.close_async()
     print(f"   eval('sum([x**2 for x in range(1, 11)])') -> {evaluated.output}")
 
     # 10. Declarative Permission Rules

@@ -20,7 +20,7 @@ public static class Helpers
         {
             Name = name,
             Description = description,
-            Parameters = JsonSerializer.SerializeToElement(parameters).Deserialize<Dictionary<string, JsonElement>>(),
+            Parameters = JsonSerializer.SerializeToElement(parameters),
             RequiresApproval = requiresApproval ? true : null,
         },
         Handler = ToolHandler.Blocking((_, arguments, _) => JsonSerializer.SerializeToElement(execute(arguments))),
@@ -34,7 +34,7 @@ public static class Helpers
     };
 
     /// <summary>One model tool call.</summary>
-    public static ToolCall Call(string name, object arguments) => new() { Name = name, Arguments = JsonSerializer.SerializeToElement(arguments) };
+    public static ToolCall Call(string id, string name, object arguments) => new() { Id = id, Name = name, Arguments = JsonSerializer.SerializeToElement(arguments) };
 
     /// <summary>A model turn that calls tools.</summary>
     public static ModelResponse Calls(params ToolCall[] calls) => new() { ToolCalls = calls };
@@ -53,10 +53,6 @@ public static class Helpers
             return responses[index];
         });
     }
-
-    /// <summary>Tool descriptors returned by `agent_tools` operations, as the request's typed descriptors.</summary>
-    public static IReadOnlyList<ToolDescriptor> Descriptors<T>(IEnumerable<T> tools) =>
-        JsonSerializer.Deserialize<List<ToolDescriptor>>(JsonSerializer.Serialize(tools))!;
 
     /// <summary>Finds the shared python/skills directory by walking up from the working and the output directory.</summary>
     public static string SkillsDir()

@@ -61,7 +61,7 @@ async def demo_sync_isolated_delegation():
         worker_handlers = AgentHandlers(
             tools=[SEARCH_MARKET_DATA],
             model=scripted(
-                ModelResponse(tool_calls=[ToolCall(name="search_market_data", arguments={"sector": "Semiconductor"})]),
+                ModelResponse(tool_calls=[ToolCall(id="call_1", name="search_market_data", arguments={"sector": "Semiconductor"})]),
                 ModelResponse(content="Semiconductors grew 14.2% YoY. Cloud AI infrastructure is the top driver."),
             ),
         )
@@ -80,7 +80,7 @@ async def demo_sync_isolated_delegation():
             handler=ToolHandler.asynchronous(market_analyst),
         )],
         model=scripted(
-            ModelResponse(tool_calls=[ToolCall(name="task", arguments={"subagent_name": "market_analyst", "prompt": "Analyze the Semiconductor market."})]),
+            ModelResponse(tool_calls=[ToolCall(id="call_2", name="task", arguments={"subagent_name": "market_analyst", "prompt": "Analyze the Semiconductor market."})]),
             ModelResponse(content="Executive briefing: Semiconductors grew 14.2% YoY, led by Cloud AI infrastructure."),
         ),
     )
@@ -88,7 +88,7 @@ async def demo_sync_isolated_delegation():
     print(f"User: {lead.user_prompt}")
     res = await client.agent_run_async(lead, lead_handlers)
     print(f"Lead Strategist Response: {res.content}")
-    print(f"Parent conversation history turns: {len(res.history)}")
+    print(f"Parent conversation history turns: {len(res.history or [])}")
     print("Notice: Subagent tool calls and internal deliberations were isolated to the child!")
     await client.close_async()
 

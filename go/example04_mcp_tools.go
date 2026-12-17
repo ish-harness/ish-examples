@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -53,7 +52,7 @@ type mcpTool struct {
 
 // buildMcpServer registers both tools and returns the server with the handler for each registered name.
 func buildMcpServer(client ish.IshClient) (*ish.McpServer, map[string]ish.ToolHandler, error) {
-	server, err := ish.CreateMcpServer(client, ish.McpServerCreateRequest{ServerName: ptr("sample-mcp-server"), ServerVersion: ptr("1.0.0")})
+	server, err := ish.McpServer{}.Create(client, ish.McpServerCreateRequest{ServerName: ptr("sample-mcp-server"), ServerVersion: ptr("1.0.0")})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -94,7 +93,7 @@ func buildMcpServer(client ish.IshClient) (*ish.McpServer, map[string]ish.ToolHa
 			return nil, nil, err
 		}
 		run := tool.run
-		handlers[registered.Handler] = ish.BlockingToolHandler(func(_ context.Context, _ string, arguments any) (any, error) {
+		handlers[val(registered.Handler)] = ish.ToolHandler{}.Blocking(func(_ string, arguments any, _ *ish.Cancellation) (any, error) {
 			return run(object(arguments)), nil
 		})
 	}
@@ -114,7 +113,7 @@ func serveMcp(server *ish.McpServer, handlers map[string]ish.ToolHandler) (*http
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		handled, err := server.Handle(r.Context(), ish.McpServerHandleRequest{Request: parsed}, handlers)
+		handled, err := server.Handle(ish.McpServerHandleRequest{Request: parsed}, handlers, nil)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -124,7 +123,7 @@ func serveMcp(server *ish.McpServer, handlers map[string]ish.ToolHandler) (*http
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(*handled.Response)
+		_ = json.NewEncoder(w).Encode(handled.Response)
 	})}
 	go func() { _ = httpServer.Serve(listener) }()
 	return httpServer, "http://" + listener.Addr().String() + "/mcp", nil
@@ -132,7 +131,7 @@ func serveMcp(server *ish.McpServer, handlers map[string]ish.ToolHandler) (*http
 
 func run04McpTools() error {
 	fmt.Println("=== Example 04: Model Context Protocol (MCP) ===")
-	client, err := ish.OpenIshClient(ish.ClientOptions{})
+	client, err := ish.NewIshClient(ish.ClientOptions{})
 	if err != nil {
 		return err
 	}
@@ -148,30 +147,27 @@ func run04McpTools() error {
 	}
 	defer httpServer.Close()
 
-	mcp, err := ish.CreateMcpClient(client, ish.McpTransportStartRequest{Url: &url})
+	mcp, err := ish.McpClient{}.Create(client, ish.McpTransportStartRequest{Url: &url})
 	if err != nil {
 		return err
 	}
 	defer mcp.Close()
-	listed, err := mcp.AgentTools(ish.McpTransportAgentToolsRequest{})
+	listed, err := mcp.AgentTools(ish.McpTransportAgentToolsRequest{}, nil)
 	if err != nil {
 		return err
 	}
 	fmt.Println("Remote MCP tools:")
 	for _, item := range listed.Tools {
-		fmt.Printf("- %s: %s\n", item.Name, item.Description)
+		fmt.Printf("- %s: %s\n", val(item.Name), val(item.Description))
 	}
 
 	direct, err := mcp.CallTool(ish.McpTransportCallToolRequest{Name: ptr("lookup_stock_price"), Arguments: map[string]any{"symbol": "AAPL"}})
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Direct MCP call: %s\n", direct.Text)
+	fmt.Printf("Direct MCP call: %s\n", val(direct.Text))
 
-	tools, err := convert[[]ish.ToolDescriptor](listed.Tools)
-	if err != nil {
-		return err
-	}
+	tools := listed.Tools
 	request := ish.AgentRunRequest{
 		AgentName:    ptr("stock_helper"),
 		SystemPrompt: ptr("Use the supplied market tools to answer the user."),
@@ -182,10 +178,10 @@ func run04McpTools() error {
 		callsReply(call("call_1", "lookup_stock_price", map[string]any{"symbol": "GOOG"})),
 		reply("The MCP tool returned the GOOG quote."),
 	)}
-	result, err := client.AgentRun(context.Background(), request, handlers)
+	result, err := client.AgentRun(request, handlers, nil)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Agent response: %s\n", result.Content)
+	fmt.Printf("Agent response: %s\n", val(result.Content))
 	return nil
 }

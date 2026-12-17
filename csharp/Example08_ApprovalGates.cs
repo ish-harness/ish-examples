@@ -34,7 +34,7 @@ public static class Example08_ApprovalGates
             requiresApproval: true);
 
         var restartArguments = new { cluster_name = "production-db" };
-        var restartCall = Call("restart_cluster", restartArguments);
+        var restartCall = Call("call_1", "restart_cluster", restartArguments);
 
         using var client = await IshClient.OpenAsync(new ClientOptions());
         var directory = Directory.CreateTempSubdirectory("ish-approval-demo-");
@@ -63,6 +63,7 @@ public static class Example08_ApprovalGates
             Console.WriteLine($"User: {prompt}");
 
             string? savedSnapshotId = null;
+            ToolInvocation? savedAction = null;
             try
             {
                 // Execution will pause at restart_cluster because requires_approval is set
@@ -71,13 +72,14 @@ public static class Example08_ApprovalGates
             }
             catch (ApprovalRequiredException gate)
             {
-                var details = gate.TypedDetails();
+                var details = gate.TypedDetails()!;
                 savedSnapshotId = details.SnapshotId;
+                savedAction = details.Action;
                 Console.WriteLine("1. Approval gate triggered");
                 Console.WriteLine($"   Reason: {details.Reason}");
                 Console.WriteLine($"   Snapshot saved: {details.SnapshotId!.StartsWith("snap_", StringComparison.Ordinal).ToString().ToLowerInvariant()}");
-                Console.WriteLine($"   Action: {details.Action!["name"].GetString()}");
-                Console.WriteLine($"   Arguments: {Canonical(details.Action["arguments"])}");
+                Console.WriteLine($"   Action: {details.Action!.Name}");
+                Console.WriteLine($"   Arguments: {Canonical(details.Action.Arguments)}");
                 Console.WriteLine($"   Tool executions so far: {executions}");
             }
 
@@ -86,8 +88,8 @@ public static class Example08_ApprovalGates
             {
                 Console.WriteLine("2. Inspecting the persisted snapshot");
                 var snap = await persistence.GetSnapshotAsync(new PersistenceSnapshotGetRequest { SnapshotId = savedSnapshotId });
-                Console.WriteLine($"   Trace recorded: {(!string.IsNullOrEmpty(snap.Payload!["trace_id"].GetString())).ToString().ToLowerInvariant()}");
-                Console.WriteLine($"   Status: {snap.Payload["status"].GetString()}");
+                Console.WriteLine($"   Trace recorded: {(!string.IsNullOrEmpty(snap.Payload!.Value.GetProperty("trace_id").GetString())).ToString().ToLowerInvariant()}");
+                Console.WriteLine($"   Status: {snap.Payload!.Value.GetProperty("status").GetString()}");
                 Console.WriteLine($"   Revision: {snap.Revision}");
 
                 // 3. Re-run with the exact action a human approved
@@ -98,14 +100,7 @@ public static class Example08_ApprovalGates
                     SystemPrompt = request.SystemPrompt,
                     UserPrompt = prompt,
                     PersistenceHandle = persistence.HandleId(),
-                    ApprovedActions =
-                    [
-                        new AgentRunRequestApprovedActionsItem
-                        {
-                            Name = "restart_cluster",
-                            Arguments = JsonSerializer.SerializeToElement(restartArguments).Deserialize<Dictionary<string, JsonElement>>(),
-                        },
-                    ],
+                    ApprovedActions = [savedAction!],
                 };
                 var res = await client.AgentRunAsync(approved, handlers);
                 Console.WriteLine($"   Final Assistant Response: {res.Content}");

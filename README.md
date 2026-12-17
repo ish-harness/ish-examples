@@ -47,7 +47,7 @@ The other languages use the same numbering and file name pattern:
 - **02 (workflows)** runs replayable durable steps, then a workflow graph with parallel branches, a bounded map and a condition loop evaluated in Rust, stored through an in-memory storage connector. The second run reuses the workflow ID and completed callbacks do not run again.
 - **04 (MCP)** registers two tools on an `McpServer`, serves it over a local HTTP endpoint (the example's own HTTP loop passes each JSON-RPC body to `McpServer.handle`), lists the tools through an `McpClient` and lets an agent call one.
 - **05 (subagents)** registers a host subagent with an explicit name and description; its handler runs a separate agent on the same client.
-- **07 (sandbox)** uses `Sandbox` and `PermissionsManager`. Step 9 evaluates an expression with the client operation `sandbox.eval_expression`.
+- **07 (sandbox)** uses `Sandbox` and `PermissionsManager`. Step 9 evaluates an expression with `CodeEvaluator`.
 - **09 (streaming & server)** streams events in process, then serves `/health`, `/run` and `/stream` (SSE) over local HTTP with `AgentHttpServer`, which every SDK opens with `open_http_server`. Streams and the server call blocking handlers.
 
 ---
@@ -56,12 +56,12 @@ The other languages use the same numbering and file name pattern:
 
 | Language | Version | Package |
 | :--- | :--- | :--- |
-| Python | 3.11+ | `ish-harness` 0.1.6 (PyPI) |
-| TypeScript | Node.js 22+ | `ish-harness` 0.1.6 (npm) |
-| Rust | 1.97+ | `ish-harness` 0.1.6 (crates.io) |
-| Go | 1.26+ | `github.com/ish-harness/ish-harness/sdks/go` v0.1.6 |
-| C# | .NET 10+ | `Ish.Harness` 0.1.6 (NuGet) |
-| Java | JDK 25+ | `io.github.ish-harness:ish-harness` 0.1.6 (Maven Central) |
+| Python | 3.11+ | `ish-harness` 0.1.7 (PyPI) |
+| TypeScript | Node.js 22+ | `ish-harness` 0.1.7 (npm) |
+| Rust | 1.97+ | `ish-harness` 0.1.7 (crates.io) |
+| Go | 1.26+ | `github.com/ish-harness/ish-harness/sdks/go` v0.1.7 |
+| C# | .NET 10+ | `Ish.Harness` 0.1.7 (NuGet) |
+| Java | JDK 25+ | `io.github.ish-harness:ish-harness` 0.1.7 (Maven Central) |
 
 ### Model provider keys
 
@@ -71,14 +71,7 @@ None are needed. Every example runs offline against a scripted host model or a l
 
 ## Native library
 
-Every SDK calls the shared Rust core (`libish_core`, C ABI 4.0). The Python wheels, the npm package, the NuGet package and the Java jar bundle it, and the Rust crate links the core directly. The Go module bundles no library: build `libish_core` and set `ISH_NATIVE_LIBRARY` before running the Go examples. The same variable points any other SDK at a different build. To build the library from a checkout of [ish-harness](https://github.com/ish-harness/ish-harness):
-
-```bash
-(cd ../ish-harness && cargo build -p ish-core --release)
-export ISH_NATIVE_LIBRARY="$(cd ../ish-harness && pwd)/target/release/libish_core.dylib"
-```
-
-On Linux use `libish_core.so`; on Windows use `ish_core.dll`. The library must come from the same ish-harness revision as the SDK.
+Every SDK calls the shared Rust core (`libish_core`, C ABI 4.0). The Python wheels, the npm package, the NuGet package and the Java jar bundle it, the Go module loads it from per-platform modules (`sdks/go/native/<platform>`, pulled in by `go mod tidy`), and the Rust crate links the core directly. No example needs `ISH_NATIVE_LIBRARY`; the Rust crate refuses it with `invalid_argument`.
 
 ---
 
@@ -87,7 +80,7 @@ On Linux use `libish_core.so`; on Windows use `ish_core.dll`. The library must c
 Install from PyPI. Example 09 also needs `httpx` for its HTTP client calls.
 
 ```bash
-pip install ish-harness==0.1.6 httpx
+pip install ish-harness==0.1.7 httpx
 python python/02_workflows.py
 ```
 
@@ -111,7 +104,7 @@ python python/11_cli_coding_agent.py
 
 ## TypeScript (`typescript/`)
 
-Install `ish-harness` 0.1.6 from npm, then run each example with Node.js 22+:
+Install `ish-harness` 0.1.7 from npm, then run each example with Node.js 22+:
 
 ```bash
 (cd typescript && npm install)
@@ -167,11 +160,9 @@ cargo run --manifest-path rust/Cargo.toml -- all
 
 ## Go (`go/`)
 
-The Go module bundles no native library: set `ISH_NATIVE_LIBRARY` first (see [Native library](#native-library)).
+The Go module resolves the native library through its per-platform modules, so no environment variable is needed.
 
 ```bash
-export ISH_NATIVE_LIBRARY="/absolute/path/to/libish_core.dylib"
-
 (cd go && go run . 02_workflows)
 (cd go && go run . all)
 ```

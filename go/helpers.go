@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"sync"
@@ -20,11 +19,12 @@ func object(arguments any) map[string]any {
 
 // hostTool pairs a tool descriptor with a blocking handler.
 func hostTool(name, description string, parameters map[string]any, fn func(args map[string]any) (any, error)) ish.HostTool {
+	handler := ish.ToolHandler{}.Blocking(func(_ string, arguments any, _ *ish.Cancellation) (any, error) {
+		return fn(object(arguments))
+	})
 	return ish.HostTool{
-		Descriptor: ish.ToolDescriptor{Name: &name, Description: &description, Parameters: parameters},
-		Handler: ish.BlockingToolHandler(func(_ context.Context, _ string, arguments any) (any, error) {
-			return fn(object(arguments))
-		}),
+		Descriptor: &ish.ToolDescriptor{Name: &name, Description: &description, Parameters: parameters},
+		Handler:    &handler,
 	}
 }
 
@@ -37,7 +37,7 @@ func call(id, name string, arguments map[string]any) ish.ToolCall {
 func scripted(responses ...ish.ModelResponse) *ish.ModelHandler {
 	var mu sync.Mutex
 	next := 0
-	handler := ish.BlockingModelHandler(func(_ context.Context, _ ish.HostModelRequest, _ *ish.ModelChunks) (ish.ModelResponse, error) {
+	handler := ish.ModelHandler{}.Blocking(func(_ ish.HostModelRequest, _ *ish.ModelChunks, _ *ish.Cancellation) (ish.ModelResponse, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		if next >= len(responses) {
@@ -70,27 +70,22 @@ func canonical(v any) string {
 	return string(out)
 }
 
-// number reads a JSON number argument (callbacks decode numbers as json.Number).
+// number reads a JSON number argument: a callback receives int64 for a whole number and float64 for one with a fraction.
 func number(v any) float64 {
 	switch n := v.(type) {
-	case json.Number:
-		f, _ := n.Float64()
-		return f
+	case int64:
+		return float64(n)
 	case float64:
 		return n
-	case int:
-		return float64(n)
 	}
 	return 0
 }
 
-// convert moves a value between two typed shapes of the same JSON (a response member into the request that takes it).
-func convert[T any](v any) (T, error) {
-	var out T
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return out, err
+// val reads an optional member: the value, or the zero value when Rust left it absent.
+func val[T any](p *T) T {
+	var zero T
+	if p == nil {
+		return zero
 	}
-	err = json.Unmarshal(raw, &out)
-	return out, err
+	return *p
 }

@@ -41,12 +41,12 @@ public static class Example06_Memory
 
         // 3. Substring search across all scopes
         Console.WriteLine("3. Substring search across all scopes:");
-        foreach (var r in (await store.SearchAsync(new MemorySearchRequest { Query = "cluster" })).Results)
-            Console.WriteLine($"   Found [{r.Scope.ToUpperInvariant()}] {r.Key} = {r.Content}");
+        foreach (var r in (await store.SearchAsync(new MemorySearchRequest { Query = "cluster" })).Results ?? [])
+            Console.WriteLine($"   Found [{(r.Scope ?? "").ToUpperInvariant()}] {r.Key} = {r.Content}");
 
         // 4. Integrate memory through the request fields; a scripted model uses the memory tools
         Console.WriteLine("4. Attaching Rust-generated memory instructions and tools explicitly:");
-        var tools = (await store.AgentToolsAsync(new MemoryAgentToolsRequest())).Tools;
+        var tools = (await store.AgentToolsAsync(new MemoryAgentToolsRequest())).Tools ?? [];
         Console.WriteLine($"   Agent tools: {string.Join(", ", tools.Select(item => item.Name))}");
         var promptBlock = (await store.GetSystemPromptBlockAsync(new MemoryPromptRequest())).PromptBlock;
         var prompt = "What is my preferred output format?";
@@ -57,16 +57,16 @@ public static class Example06_Memory
             {
                 "You are an assistant with scoped memory. Always call recall_memory to look up user preferences before answering.",
                 promptBlock,
-            }.Where(part => part.Length > 0)),
+            }.Where(part => !string.IsNullOrEmpty(part))),
             UserPrompt = prompt,
-            Tools = Descriptors(tools),
+            Tools = tools,
         };
         var handlers = new AgentHandlers
         {
             Model = Scripted(
                 Calls(
-                    Call("recall_memory", new { query = "preferred_format", scope = "user" }),
-                    Call("persist_memory", new { key = "last_question", content = "Asked for the preferred output format", scope = "thread" })),
+                    Call("call_1", "recall_memory", new { query = "preferred_format", scope = "user" }),
+                    Call("call_2", "persist_memory", new { key = "last_question", content = "Asked for the preferred output format", scope = "thread" })),
                 Reply("Your preferred output format is bullet points with LaTeX math.")),
         };
         Console.WriteLine($"   User: {prompt}");

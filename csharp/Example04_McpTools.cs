@@ -70,7 +70,7 @@ public static class Example04_McpTools
         foreach (var (descriptor, function) in tools)
         {
             var registered = server.Register(new McpServerRegisterRequest { Kind = "tool", Descriptor = JsonSerializer.SerializeToElement(descriptor), HasHandler = true });
-            handlers[registered.Handler] = ToolHandler.Blocking((_, arguments, _) => JsonSerializer.SerializeToElement(function(arguments)));
+            handlers[registered.Handler ?? throw new InvalidOperationException("handler missing")] = ToolHandler.Blocking((_, arguments, _) => JsonSerializer.SerializeToElement(function(arguments)));
         }
         return (server, handlers);
     }
@@ -119,14 +119,14 @@ public static class Example04_McpTools
         try
         {
             using var mcp = await McpClient.CreateAsync(client, new McpTransportStartRequest { Url = url });
-            var tools = (await mcp.AgentToolsAsync(new McpTransportAgentToolsRequest())).Tools;
+            var tools = (await mcp.AgentToolsAsync(new McpTransportAgentToolsRequest())).Tools ?? [];
             Console.WriteLine("Remote MCP tools:");
             foreach (var item in tools) Console.WriteLine($"- {item.Name}: {item.Description}");
 
             var direct = await mcp.CallToolAsync(new McpTransportCallToolRequest
             {
                 Name = "lookup_stock_price",
-                Arguments = new Dictionary<string, JsonElement> { ["symbol"] = JsonSerializer.SerializeToElement("AAPL") },
+                Arguments = JsonSerializer.SerializeToElement(new { symbol = "AAPL" }),
             });
             Console.WriteLine($"Direct MCP call: {direct.Text}");
 
@@ -135,10 +135,10 @@ public static class Example04_McpTools
                 AgentName = "stock_helper",
                 SystemPrompt = "Use the supplied market tools to answer the user.",
                 UserPrompt = "Look up GOOG.",
-                Tools = Descriptors(tools),
+                Tools = tools,
             };
             var model = Scripted(
-                Calls(Call("lookup_stock_price", new { symbol = "GOOG" })),
+                Calls(Call("call_1", "lookup_stock_price", new { symbol = "GOOG" })),
                 Reply("The MCP tool returned the GOOG quote."));
             var result = await client.AgentRunAsync(request, new AgentHandlers { Model = model });
             Console.WriteLine($"Agent response: {result.Content}");

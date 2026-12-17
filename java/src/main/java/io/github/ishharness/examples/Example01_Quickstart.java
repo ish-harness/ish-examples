@@ -26,23 +26,17 @@ import java.util.Map;
 public final class Example01_Quickstart {
     public static void main(String[] args) throws Exception {
         // 1. Host tools: the descriptor tells the model what the tool is, the handler runs it
-        HostTool getWeather = new HostTool(
-            new ToolDescriptor()
-                .withName("get_weather")
-                .withDescription("Get current weather conditions for a city.")
-                .withParameters(object("""
-                    {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}""")),
-            ToolHandler.blocking((name, arguments, cancel) ->
+        HostTool getWeather = new HostTool()
+            .withDescriptor(descriptor("get_weather", "Get current weather conditions for a city.", """
+                    {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}"""))
+            .withHandler(ToolHandler.blocking((name, arguments, cancel) ->
                 text("Weather in " + arguments.get("city").asText() + ": 72°F, Clear skies")));
-        HostTool calculateTripCost = new HostTool(
-            new ToolDescriptor()
-                .withName("calculate_trip_cost")
-                .withDescription("Calculate total estimated trip cost.")
-                .withParameters(object("""
+        HostTool calculateTripCost = new HostTool()
+            .withDescriptor(descriptor("calculate_trip_cost", "Calculate total estimated trip cost.", """
                     {"type": "object",
                      "properties": {"days": {"type": "integer"}, "hotel_rate": {"type": "number"}, "flight_cost": {"type": "number"}},
-                     "required": ["days", "hotel_rate", "flight_cost"]}""")),
-            ToolHandler.blocking((name, arguments, cancel) -> {
+                     "required": ["days", "hotel_rate", "flight_cost"]}"""))
+            .withHandler(ToolHandler.blocking((name, arguments, cancel) -> {
                 int days = arguments.get("days").asInt();
                 double total = days * arguments.get("hotel_rate").asDouble() + arguments.get("flight_cost").asDouble();
                 return text(String.format(Locale.ROOT, "Estimated trip cost for %d days: $%.2f", days, total));
@@ -50,8 +44,8 @@ public final class Example01_Quickstart {
 
         // 2. A scripted host model: each call to the model returns the next reply
         var model = scripted(
-            calls(call("get_weather", Map.of("city", "Tokyo")),
-                call("calculate_trip_cost", Map.of("days", 5, "hotel_rate", 150.0, "flight_cost", 900.0))),
+            calls(call("call_1", "get_weather", Map.of("city", "Tokyo")),
+                call("call_2", "calculate_trip_cost", Map.of("days", 5, "hotel_rate", 150.0, "flight_cost", 900.0))),
             reply("Tokyo is 72°F with clear skies. The 5-day trip is about $1650.00."));
 
         String prompt = "I want to visit Tokyo for 5 days. Check the weather and calculate cost if hotel is $150/night and flight is $900.";
@@ -67,8 +61,8 @@ public final class Example01_Quickstart {
                 .withUserPrompt(prompt);
             AgentHandlers handlers = new AgentHandlers().withTools(List.of(getWeather, calculateTripCost)).withModel(model);
             var result = client.agentRun(request, handlers, null);
-            System.out.println("Assistant: " + result.content());
-            System.out.println("Tool calls: " + result.toolCallsCount());
+            System.out.println("Assistant: " + result.getContent());
+            System.out.println("Tool calls: " + result.getToolCallsCount());
         }
     }
 }

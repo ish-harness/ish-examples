@@ -30,8 +30,8 @@ public static class Example01_Quickstart
         // 2. A scripted host model answers offline: first it calls both tools, then it answers
         var model = Scripted(
             Calls(
-                Call("get_weather", new { city = "Tokyo" }),
-                Call("calculate_trip_cost", new { days = 5, hotel_rate = 150.0, flight_cost = 900.0 })),
+                Call("call_1", "get_weather", new { city = "Tokyo" }),
+                Call("call_2", "calculate_trip_cost", new { days = 5, hotel_rate = 150.0, flight_cost = 900.0 })),
             Reply("Tokyo is 72°F with clear skies. The 5-day trip is about $1650.00."));
 
         var prompt = "I want to visit Tokyo for 5 days. Check the weather and calculate cost if hotel is $150/night and flight is $900.";

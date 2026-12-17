@@ -13,17 +13,17 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use ish_harness::{
-    AgentHandlers, AgentRunRequest, ClientOptions, IshClient, Json, McpClient, McpServer,
+    AgentHandlers, AgentRunRequest, ClientOptions, IshClient, McpClient, McpServer,
     McpServerCreateRequest, McpServerHandleRequest, McpServerRegisterRequest,
     McpTransportAgentToolsRequest, McpTransportCallToolRequest, McpTransportStartRequest,
     ToolHandler,
 };
-use serde_json::json;
+use serde_json::{json, Value};
 
-use super::helpers::{call, calls, descriptors, reply, scripted};
+use super::helpers::{call, calls, reply, scripted};
 
 /// A tool function: the arguments in, the result text out.
-type ToolFunction = fn(&Json) -> String;
+type ToolFunction = fn(&Value) -> String;
 
 fn price_of(symbol: &str) -> f64 {
     match symbol {
@@ -44,7 +44,7 @@ fn rate_of(currency: &str) -> f64 {
     }
 }
 
-fn lookup_stock_price(arguments: &Json) -> String {
+fn lookup_stock_price(arguments: &Value) -> String {
     let symbol = arguments["symbol"]
         .as_str()
         .unwrap_or("UNKNOWN")
@@ -55,7 +55,7 @@ fn lookup_stock_price(arguments: &Json) -> String {
     )
 }
 
-fn calculate_currency_exchange(arguments: &Json) -> String {
+fn calculate_currency_exchange(arguments: &Value) -> String {
     let amount = arguments["amount"].as_f64().unwrap_or(0.0);
     let source = arguments["from_currency"]
         .as_str()
@@ -82,7 +82,7 @@ fn build_server(
         },
     )?;
     let mut handlers = BTreeMap::new();
-    let tools: [(Json, ToolFunction); 2] = [
+    let tools: [(Value, ToolFunction); 2] = [
         (
             json!({
                 "name": "lookup_stock_price",
@@ -120,9 +120,9 @@ fn build_server(
             ..Default::default()
         })?;
         handlers.insert(
-            registered.handler,
+            registered.handler.unwrap_or_default(),
             ToolHandler::blocking(move |_name, arguments, _cancel| {
-                Ok(Json::String(function(&arguments)))
+                Ok(Value::String(function(&arguments)))
             }),
         );
     }
@@ -167,7 +167,7 @@ fn serve(
     handlers: &BTreeMap<String, ToolHandler>,
 ) -> Result<(), Box<dyn Error>> {
     let body = read_body(&mut stream)?;
-    let request: Json = serde_json::from_slice(&body)?;
+    let request: Value = serde_json::from_slice(&body)?;
     let response = server
         .handle(
             McpServerHandleRequest {
@@ -244,36 +244,45 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         )?;
         let remote = mcp.insert(remote);
         let tools = remote
-            .agent_tools(McpTransportAgentToolsRequest::default())?
-            .tools;
+            .agent_tools(McpTransportAgentToolsRequest::default(), None)?
+            .tools
+            .unwrap_or_default();
         println!("Remote MCP tools:");
         for item in &tools {
-            println!("- {}: {}", item.name, item.description);
+            println!(
+                "- {}: {}",
+                item.name.as_deref().unwrap_or_default(),
+                item.description.as_deref().unwrap_or_default()
+            );
         }
 
         let direct = remote.call_tool(McpTransportCallToolRequest {
             name: Some("lookup_stock_price".into()),
-            arguments: Some(BTreeMap::from([("symbol".to_string(), json!("AAPL"))])),
+            arguments: Some(json!({"symbol": "AAPL"})),
             ..Default::default()
         })?;
-        println!("Direct MCP call: {}", direct.text);
+        println!("Direct MCP call: {}", direct.text.unwrap_or_default());
 
         let request = AgentRunRequest {
             agent_name: Some("stock_helper".into()),
             system_prompt: Some("Use the supplied market tools to answer the user.".into()),
             user_prompt: Some("Look up GOOG.".into()),
-            tools: Some(descriptors(&tools)?),
+            tools: Some(tools),
             ..Default::default()
         };
         let handlers = AgentHandlers {
             model: Some(scripted(vec![
-                calls(vec![call("lookup_stock_price", json!({"symbol": "GOOG"}))]),
+                calls(vec![call(
+                    "call_1",
+                    "lookup_stock_price",
+                    json!({"symbol": "GOOG"}),
+                )]),
                 reply("The MCP tool returned the GOOG quote."),
             ])),
             ..Default::default()
         };
         let result = client.agent_run(request, handlers, None)?;
-        println!("Agent response: {}", result.content);
+        println!("Agent response: {}", result.content.unwrap_or_default());
         Ok(())
     })();
     if let Some(remote) = mcp {

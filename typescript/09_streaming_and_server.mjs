@@ -24,7 +24,7 @@ const SYSTEM_LOAD_TOOL = {
 
 function scriptedModel() {
   const replies = [
-    { tool_calls: [{ name: "get_system_load", arguments: {} }] },
+    { tool_calls: [{ id: "call_1", name: "get_system_load", arguments: {} }] },
     { content: "CPU load is 18.4% and memory use is 6.2GB of 32GB." },
     { content: "15 * 8 is 120." },
     { content: "Bonjour !" },

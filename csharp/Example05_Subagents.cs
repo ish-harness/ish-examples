@@ -31,7 +31,7 @@ public static class Example05_Subagents
             {
                 Tools = [searchMarketData],
                 Model = Scripted(
-                    Calls(Call("search_market_data", new { sector = "Semiconductor" })),
+                    Calls(Call("call_1", "search_market_data", new { sector = "Semiconductor" })),
                     Reply("Semiconductors grew 14.2% YoY. Cloud AI infrastructure is the top driver.")),
             };
             return JsonSerializer.SerializeToElement((await client.AgentRunAsync(worker, workerHandlers, cancellation)).Content);
@@ -55,14 +55,14 @@ public static class Example05_Subagents
                 },
             ],
             Model = Scripted(
-                Calls(Call("task", new { subagent_name = "market_analyst", prompt = "Analyze the Semiconductor market." })),
+                Calls(Call("call_2", "task", new { subagent_name = "market_analyst", prompt = "Analyze the Semiconductor market." })),
                 Reply("Executive briefing: Semiconductors grew 14.2% YoY, led by Cloud AI infrastructure.")),
         };
 
         Console.WriteLine($"User: {lead.UserPrompt}");
         var res = await client.AgentRunAsync(lead, leadHandlers);
         Console.WriteLine($"Lead Strategist Response: {res.Content}");
-        Console.WriteLine($"Parent conversation history turns: {res.History.Count}");
+        Console.WriteLine($"Parent conversation history turns: {res.History?.Count ?? 0}");
         Console.WriteLine("Notice: Subagent tool calls and internal deliberations were isolated to the child!");
     }
 }

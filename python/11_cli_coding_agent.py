@@ -59,9 +59,9 @@ async def main() -> None:
             tools=(await sandbox.agent_tools_async(SandboxToolsRequest())).tools,
         )
         handlers = AgentHandlers(model=scripted(
-            ModelResponse(tool_calls=[ToolCall(name="read_file", arguments={"path": "AGENTS.md"})]),
-            ModelResponse(tool_calls=[ToolCall(name="edit_file", arguments={"path": "math.py", "target": "return a - b", "replacement": "return a + b"})]),
-            ModelResponse(tool_calls=[ToolCall(name="read_file", arguments={"path": "math.py"})]),
+            ModelResponse(tool_calls=[ToolCall(id="call_1", name="read_file", arguments={"path": "AGENTS.md"})]),
+            ModelResponse(tool_calls=[ToolCall(id="call_2", name="edit_file", arguments={"path": "math.py", "target": "return a - b", "replacement": "return a + b"})]),
+            ModelResponse(tool_calls=[ToolCall(id="call_3", name="read_file", arguments={"path": "math.py"})]),
             ModelResponse(content="Fixed add() in math.py and verified the change."),
         ))
         result = await client.agent_run_async(request, handlers)

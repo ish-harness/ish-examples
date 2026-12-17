@@ -37,8 +37,9 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     // 2. A scripted host model: each call to the model returns the next reply
     let model = scripted(vec![
         calls(vec![
-            call("get_weather", json!({"city": "Tokyo"})),
+            call("call_1", "get_weather", json!({"city": "Tokyo"})),
             call(
+                "call_2",
                 "calculate_trip_cost",
                 json!({"days": 5, "hotel_rate": 150.0, "flight_cost": 900.0}),
             ),
@@ -67,7 +68,10 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     let result = client.agent_run(request, handlers, None);
     client.close()?;
     let result = result?;
-    println!("Assistant: {}", result.content);
-    println!("Tool calls: {}", result.tool_calls_count);
+    println!("Assistant: {}", result.content.unwrap_or_default());
+    println!(
+        "Tool calls: {}",
+        result.tool_calls_count.unwrap_or_default()
+    );
     Ok(())
 }

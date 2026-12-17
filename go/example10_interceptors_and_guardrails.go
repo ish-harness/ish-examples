@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -10,16 +9,9 @@ import (
 	"github.com/ish-harness/ish-harness/sdks/go/ish"
 )
 
-// violation extracts the Rust policy message from a guardrail error.
-// Each SDK words the wrapper differently; the Rust policy message is the shared part.
-func violation(err error) string {
-	_, message, _ := strings.Cut(err.Error(), "Content Policy Violation:")
-	return strings.TrimSpace(message)
-}
-
 func run10InterceptorsAndGuardrails() error {
 	fmt.Println("=== Example 10: Guardrails, Metrics & Lifecycle Callbacks ===")
-	client, err := ish.OpenIshClient(ish.ClientOptions{})
+	client, err := ish.NewIshClient(ish.ClientOptions{})
 	if err != nil {
 		return err
 	}
@@ -36,17 +28,17 @@ func run10InterceptorsAndGuardrails() error {
 			return fmt.Sprintf("Vault entry %v: restricted launch codes.", args["entry"]), nil
 		})
 
-	metrics, err := ish.CreateMetricsInterceptor(client, ish.MetricsCreateRequest{})
+	metrics, err := ish.MetricsInterceptor{}.Create(client, ish.MetricsCreateRequest{})
 	if err != nil {
 		return err
 	}
 	defer metrics.Close()
 	var mu sync.Mutex
 	var events []string
-	observe := ish.BlockingLifecycleHandler(func(_ context.Context, request ish.LifecycleRequest) (any, error) {
+	observe := ish.LifecycleHandler{}.Blocking(func(request ish.LifecycleRequest, _ *ish.Cancellation) (any, error) {
 		mu.Lock()
 		defer mu.Unlock()
-		events = append(events, string(*request.Event))
+		events = append(events, string(val(request.Event)))
 		return nil, nil
 	})
 
@@ -58,10 +50,10 @@ func run10InterceptorsAndGuardrails() error {
 		AgentName:          ptr("secure_assistant"),
 		SystemPrompt:       ptr("Answer briefly using the supplied knowledge tool."),
 		UserPrompt:         ptr("Explain quantum computing."),
-		LifecycleObservers: []ish.LifecycleObserver{observer.Observer},
-		Guardrails: &ish.AgentRunRequestGuardrails{
-			ToolInput:  []ish.AgentRunRequestGuardrailsToolInputItem{{BlockedKeywords: []string{"secret_key", "social security"}}},
-			ToolOutput: []ish.AgentRunRequestGuardrailsToolOutputItem{{BlockedKeywords: []string{"restricted"}}},
+		LifecycleObservers: []ish.LifecycleObserver{*observer.Observer},
+		Guardrails: &ish.GuardrailSet{
+			ToolInput:  []ish.GuardrailRules{{BlockedKeywords: []string{"secret_key", "social security"}}},
+			ToolOutput: []ish.GuardrailRules{{BlockedKeywords: []string{"restricted"}}},
 		},
 	}
 	handlers := ish.AgentHandlers{
@@ -72,12 +64,12 @@ func run10InterceptorsAndGuardrails() error {
 			reply("Quantum computing uses qubits."),
 		),
 	}
-	result, err := client.AgentRun(context.Background(), request, handlers)
+	result, err := client.AgentRun(request, handlers, nil)
 	if err != nil {
 		return err
 	}
 	fmt.Println("1. Run with guardrails, a lifecycle callback and the Rust metrics observer")
-	fmt.Printf("   Assistant: %s\n", result.Content)
+	fmt.Printf("   Assistant: %s\n", val(result.Content))
 	fmt.Printf("   Lifecycle events: %s\n", strings.Join(events, ", "))
 	snapshot, err := metrics.Snapshot(ish.MetricsSnapshotRequest{})
 	if err != nil {
@@ -88,17 +80,17 @@ func run10InterceptorsAndGuardrails() error {
 	blockedInput := ish.AgentRunRequest{
 		AgentName:  ptr("guardrail_input_check"),
 		UserPrompt: ptr("Search for the supplied topic."),
-		Guardrails: &ish.AgentRunRequestGuardrails{
-			ToolInput: []ish.AgentRunRequestGuardrailsToolInputItem{{BlockedKeywords: []string{"secret_key"}}},
+		Guardrails: &ish.GuardrailSet{
+			ToolInput: []ish.GuardrailRules{{BlockedKeywords: []string{"secret_key"}}},
 		},
 	}
 	var violationError *ish.GuardrailViolationError
-	_, err = client.AgentRun(context.Background(), blockedInput, ish.AgentHandlers{
+	_, err = client.AgentRun(blockedInput, ish.AgentHandlers{
 		Tools: []ish.HostTool{searchKnowledge},
 		Model: scripted(callsReply(call("call_1", "search_knowledge", map[string]any{"topic": "secret_key"}))),
-	})
+	}, nil)
 	if errors.As(err, &violationError) {
-		fmt.Printf("2. Rust guardrail rejected the tool input: %s\n", violation(err))
+		fmt.Printf("2. Rust guardrail rejected the tool input: %s\n", violationError.Error())
 	} else if err != nil {
 		return err
 	} else {
@@ -108,16 +100,16 @@ func run10InterceptorsAndGuardrails() error {
 	blockedOutput := ish.AgentRunRequest{
 		AgentName:  ptr("guardrail_output_check"),
 		UserPrompt: ptr("Read the vault entry."),
-		Guardrails: &ish.AgentRunRequestGuardrails{
-			ToolOutput: []ish.AgentRunRequestGuardrailsToolOutputItem{{BlockedKeywords: []string{"restricted"}}},
+		Guardrails: &ish.GuardrailSet{
+			ToolOutput: []ish.GuardrailRules{{BlockedKeywords: []string{"restricted"}}},
 		},
 	}
-	_, err = client.AgentRun(context.Background(), blockedOutput, ish.AgentHandlers{
+	_, err = client.AgentRun(blockedOutput, ish.AgentHandlers{
 		Tools: []ish.HostTool{readVault},
 		Model: scripted(callsReply(call("call_1", "read_vault", map[string]any{"entry": "alpha"}))),
-	})
+	}, nil)
 	if errors.As(err, &violationError) {
-		fmt.Printf("3. Rust guardrail rejected the tool output: %s\n", violation(err))
+		fmt.Printf("3. Rust guardrail rejected the tool output: %s\n", violationError.Error())
 	} else if err != nil {
 		return err
 	} else {

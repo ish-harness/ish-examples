@@ -19,6 +19,7 @@ from ish import (
     HttpServerAddressRequest,
     HttpServerOpenRequest,
     HttpServerOptions,
+    ServerHandler,
     HttpServerStartRequest,
     HttpServerStopRequest,
     IshClient,
@@ -47,7 +48,7 @@ SYSTEM_LOAD_TOOL = HostTool(
 
 def scripted_model() -> ModelHandler:
     replies = iter([
-        ModelResponse(tool_calls=[ToolCall(name="get_system_load", arguments={})]),
+        ModelResponse(tool_calls=[ToolCall(id="call_1", name="get_system_load", arguments={})]),
         ModelResponse(content="CPU load is 18.4% and memory use is 6.2GB of 32GB."),
         ModelResponse(content="15 * 8 is 120."),
         ModelResponse(content="Bonjour !"),
@@ -79,12 +80,12 @@ async def demo_in_process_streaming(client: IshClient):
     token_count = 0
     async with client.agent_stream(agent_request(prompt), HANDLERS) as stream:
         async for event in stream:
-            if event["event_type"] == "token":
-                print(f"   Event: token {event['data']}")
+            if event.event_type == "token":
+                print(f"   Event: token {event.data}")
                 token_count += 1
-            elif event["event_type"] in ("tool_start", "tool_end"):
-                print(f"   Event: {event['event_type']} {event['data'].get('name')}")
-            elif event["event_type"] == "done":
+            elif event.event_type in ("tool_start", "tool_end"):
+                print(f"   Event: {event.event_type} {(event.data or {}).get('name')}")
+            elif event.event_type == "done":
                 print("   Event: done")
     print(f"   Streamed {token_count} token chunks.")
 
@@ -112,7 +113,7 @@ async def demo_native_http_server(client: IshClient):
 
     server = await client.open_http_server_async(
         HttpServerOpenRequest(
-            handlers=["run", "stream"],
+            handlers=[ServerHandler(ServerHandler.RUN), ServerHandler(ServerHandler.STREAM)],
             options=HttpServerOptions(host="127.0.0.1", port=0),
         ),
         {

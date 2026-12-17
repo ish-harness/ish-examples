@@ -51,7 +51,7 @@ public final class Example03_Skills {
             try (SkillCatalog registry = SkillCatalog.create(client, new SkillsCreateRequest())) {
                 registry.addSearchPath(new SkillsAddSearchPathRequest().withPath(skillsDir.toString()));
 
-                List<List<String>> loaded = registry.list(new SkillsListRequest()).skills();
+                List<List<String>> loaded = registry.list(new SkillsListRequest()).getSkills();
                 System.out.println("1. Discovered " + loaded.size() + " skills:");
                 for (List<String> skill : loaded) {
                     System.out.println("   - " + skill.get(0) + ": " + skill.get(1));
@@ -59,39 +59,36 @@ public final class Example03_Skills {
 
                 // 2. Level 1 Progressive Disclosure: Render system prompt catalog
                 System.out.println("2. Level 1 catalog prompt:");
-                System.out.println(registry.getCatalogPrompt(new SkillsPromptRequest()).prompt());
+                System.out.println(registry.getCatalogPrompt(new SkillsPromptRequest()).getPrompt());
 
                 // 3. Level 2 Progressive Disclosure: On-demand instruction inspection
                 String reviewDir = skillsDir.resolve("code-review").toString();
-                String reviewContent = registry.get(new SkillsGetRequest().withName("code-review")).content().orElse("");
+                String reviewContent = registry.get(new SkillsGetRequest().withName("code-review")).getContent();
                 System.out.println("3. Level 2 instructions preview for code-review:");
                 System.out.println(preview(reviewContent, 160));
 
                 // 4. Level 3 Progressive Disclosure: References & Script Resources
-                List<String> refs = registry.listFiles(new SkillsListFilesRequest().withSkillDir(reviewDir).withSubdir("references")).files();
+                List<String> refs = registry.listFiles(new SkillsListFilesRequest().withSkillDir(reviewDir).withSubdir("references")).getFiles();
                 System.out.println("4. Level 3 references for code-review: " + node(refs));
                 String checklist = registry.readReference(new SkillsReadReferenceRequest()
-                    .withSkillDir(reviewDir).withSkillName("code-review").withRelativePath(refs.get(0))).content();
+                    .withSkillDir(reviewDir).withSkillName("code-review").withRelativePath(refs.get(0))).getContent();
                 System.out.println("   " + refs.get(0) + " preview:");
                 System.out.println(preview(checklist, 180));
                 List<String> scripts = registry.listFiles(new SkillsListFilesRequest()
-                    .withSkillDir(skillsDir.resolve("data-analyst").toString()).withSubdir("scripts")).files();
+                    .withSkillDir(skillsDir.resolve("data-analyst").toString()).withSubdir("scripts")).getFiles();
                 System.out.println("   Level 3 scripts for data-analyst: " + node(scripts));
 
                 // 5. Compose the loaded skill with a host tool, a host subagent and scoped memory
-                HostTool staticAnalysis = new HostTool(
-                    new ToolDescriptor()
-                        .withName("run_static_analysis")
-                        .withDescription("Run AST analysis on source code.")
-                        .withParameters(object("""
-                            {"type": "object", "properties": {"file_path": {"type": "string"}}, "required": ["file_path"]}""")),
-                    ToolHandler.blocking((name, arguments, cancel) ->
+                HostTool staticAnalysis = new HostTool()
+                    .withDescriptor(descriptor("run_static_analysis", "Run AST analysis on source code.", """
+                            {"type": "object", "properties": {"file_path": {"type": "string"}}, "required": ["file_path"]}"""))
+                    .withHandler(ToolHandler.blocking((name, arguments, cancel) ->
                         text("Static analysis for " + arguments.get("file_path").asText() + ": 0 warnings, syntax valid.")));
-                HostSubagent secAnalyst = new HostSubagent(
-                    new HostSubagentDescriptor()
+                HostSubagent secAnalyst = new HostSubagent()
+                    .withDescriptor(new HostSubagentDescriptor()
                         .withName("security_analyst")
-                        .withDescription("Autonomous subagent for deep security analysis."),
-                    ToolHandler.blocking((name, arguments, cancel) ->
+                        .withDescription("Autonomous subagent for deep security analysis."))
+                    .withHandler(ToolHandler.blocking((name, arguments, cancel) ->
                         text("Security audit pass: No injection or buffer vulnerabilities detected.")));
 
                 // MemoryStore is a Rust-backed handle: its prompt block and tool descriptors go into the request.
@@ -99,14 +96,13 @@ public final class Example03_Skills {
                     memory.store(new MemoryStoreRequest()
                         .withKey("review_policy").withContent("All pull requests must verify security invariants."));
                     var activeReview = registry.activate(new SkillsActivateRequest().withName("code-review"));
-                    String memoryPrompt = memory.getSystemPromptBlock(new MemoryPromptRequest()).promptBlock();
-                    String instructions = joinParts(activeReview.content(), memoryPrompt);
-                    List<ToolDescriptor> memoryTools = memory.agentTools(new MemoryAgentToolsRequest()).tools().stream()
-                        .map(Helpers::descriptor).toList();
+                    String memoryPrompt = memory.getSystemPromptBlock(new MemoryPromptRequest()).getPromptBlock();
+                    String instructions = joinParts(activeReview.getContent(), memoryPrompt);
+                    List<ToolDescriptor> memoryTools = memory.agentTools(new MemoryAgentToolsRequest()).getTools();
 
                     var model = scripted(
-                        calls(call("run_static_analysis", Map.of("file_path", "src/main.py")),
-                            call("task", Map.of("subagent_name", "security_analyst", "prompt", "Audit src/main.py"))),
+                        calls(call("call_1", "run_static_analysis", Map.of("file_path", "src/main.py")),
+                            call("call_2", "task", Map.of("subagent_name", "security_analyst", "prompt", "Audit src/main.py"))),
                         reply("Review complete: static analysis is clean and the security audit found no issues."));
 
                     AgentRunRequest request = new AgentRunRequest()
@@ -121,9 +117,9 @@ public final class Example03_Skills {
 
                     System.out.println("5. Agent lead_reviewer composes the skill, a host tool, a host subagent and scoped memory");
                     var result = client.agentRun(request, handlers, null);
-                    System.out.println("   Assistant: " + result.content());
-                    System.out.println("   Tool calls: " + result.toolCallsCount());
-                    String recalled = memory.get(new MemoryGetRequest().withKey("review_policy")).value().orElse("");
+                    System.out.println("   Assistant: " + result.getContent());
+                    System.out.println("   Tool calls: " + result.getToolCallsCount());
+                    String recalled = memory.get(new MemoryGetRequest().withKey("review_policy")).getValue();
                     System.out.println("   Memory lookup result: " + recalled);
                 }
             }

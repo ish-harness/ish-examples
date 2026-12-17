@@ -1,11 +1,10 @@
 package main
 
 import (
-	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 
@@ -14,8 +13,8 @@ import (
 
 // addStep adds a step node whose handler is the node id.
 func addStep(builder *ish.WorkflowGraphBuilder, nodeID string, join bool, maxVisits *int64) error {
-	kind := ish.WorkflowGraphAddNodeRequestNodeKindStep
-	node := ish.WorkflowGraphAddNodeRequestNode{Id: &nodeID, Kind: &kind, Handler: &nodeID, MaxVisits: maxVisits}
+	kind := ish.NodeKindStep
+	node := ish.GraphNode{Id: &nodeID, Kind: &kind, Handler: &nodeID, MaxVisits: maxVisits}
 	if join {
 		node.Join = ptr(true)
 	}
@@ -52,75 +51,86 @@ func withState(state, update map[string]any) map[string]any {
 // memoryConnector is an example host storage adapter; Rust retains WAL and workflow semantics.
 type memoryConnector struct {
 	mu   sync.Mutex
-	rows map[[2]string]map[string]any
+	rows map[[2]string]ish.StorageRecord
 }
 
-func copyRow(row map[string]any) map[string]any { return withState(row, nil) }
+// field reads one member of a record by name: its revision, or one of the members Rust does not model.
+func field(record ish.StorageRecord, name string) any {
+	if name == "revision" {
+		if record.Revision == nil {
+			return nil
+		}
+		return *record.Revision
+	}
+	return record.Extra[name]
+}
 
-// handle dispatches on the request's op: get, put, put_if, query or delete.
-func (m *memoryConnector) handle(_ context.Context, storage ish.StorageRequest) (any, error) {
-	raw, err := json.Marshal(storage)
-	if err != nil {
-		return nil, err
-	}
-	var request map[string]any
-	if err := json.Unmarshal(raw, &request); err != nil {
-		return nil, err
-	}
-	collection, _ := request["collection"].(string)
-	key, _ := request["key"].(string)
-	record, _ := request["record"].(map[string]any)
+// handle dispatches on the request's type: get, put, put_if, query or delete.
+func (m *memoryConnector) handle(storage ish.StorageRequest, _ *ish.Cancellation) (any, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	switch op, _ := request["op"].(string); op {
-	case "get":
-		if row, ok := m.rows[[2]string{collection, key}]; ok {
-			return copyRow(row), nil
+	switch request := storage.(type) {
+	case ish.StorageGet:
+		if row, ok := m.rows[[2]string{val(request.Collection), val(request.Key)}]; ok {
+			return row, nil
 		}
 		return nil, nil
-	case "put":
-		m.rows[[2]string{collection, key}] = copyRow(record)
+	case ish.StoragePut:
+		m.rows[[2]string{val(request.Collection), val(request.Key)}] = val(request.Record)
 		return nil, nil
-	case "put_if":
-		revision := any(nil)
-		if current, ok := m.rows[[2]string{collection, key}]; ok {
-			revision = current["revision"]
+	case ish.StoragePutIf:
+		var revision *int64
+		if current, ok := m.rows[[2]string{val(request.Collection), val(request.Key)}]; ok {
+			revision = current.Revision
 		}
-		if fmt.Sprint(revision) != fmt.Sprint(request["expected_revision"]) {
+		if fmt.Sprint(val(revision)) != fmt.Sprint(val(request.ExpectedRevision)) || (revision == nil) != (request.ExpectedRevision == nil) {
 			return false, nil
 		}
-		m.rows[[2]string{collection, key}] = copyRow(record)
+		m.rows[[2]string{val(request.Collection), val(request.Key)}] = val(request.Record)
 		return true, nil
-	case "query":
-		filters, _ := request["filters"].(map[string]any)
-		rows := []map[string]any{}
+	case ish.StorageQuery:
+		rows := []ish.StorageRecord{}
+		filters, _ := request.Filters.(map[string]any)
 		for id, row := range m.rows {
-			if id[0] != collection {
+			if id[0] != val(request.Collection) {
 				continue
 			}
 			match := true
 			for k, v := range filters {
-				if fmt.Sprint(row[k]) != fmt.Sprint(v) {
+				if fmt.Sprint(field(row, k)) != fmt.Sprint(v) {
 					match = false
 				}
 			}
 			if match {
-				rows = append(rows, copyRow(row))
+				rows = append(rows, row)
 			}
 		}
+		if orderBy := val(request.OrderBy); orderBy != "" {
+			sort.SliceStable(rows, func(i, j int) bool {
+				a, b := fmt.Sprint(field(rows[i], orderBy)), fmt.Sprint(field(rows[j], orderBy))
+				if val(request.Descending) {
+					return a > b
+				}
+				return a < b
+			})
+		}
+		if request.Limit != nil && int(*request.Limit) < len(rows) {
+			rows = rows[:*request.Limit]
+		}
 		return rows, nil
-	case "delete":
-		_, ok := m.rows[[2]string{collection, key}]
-		delete(m.rows, [2]string{collection, key})
+	case ish.StorageDelete:
+		id := [2]string{val(request.Collection), val(request.Key)}
+		_, ok := m.rows[id]
+		delete(m.rows, id)
 		return ok, nil
 	default:
-		return nil, fmt.Errorf("unsupported storage request: %s", raw)
+		return nil, fmt.Errorf("unsupported storage request: %T", storage)
 	}
 }
 
 func run02Workflows() error {
 	fmt.Println("=== Example 02: Durable Workflows ===")
-	client, err := ish.OpenIshClient(ish.ClientOptions{})
+	client, err := ish.NewIshClient(ish.ClientOptions{})
 	if err != nil {
 		return err
 	}
@@ -149,7 +159,7 @@ func runOnboarding(client ish.IshClient, directory string) error {
 	}
 	// Step handlers receive the step name and the workflow state and return the next state.
 	step := func(fn func(state map[string]any) map[string]any) ish.ToolHandler {
-		return ish.BlockingToolHandler(func(_ context.Context, name string, arguments any) (any, error) {
+		return ish.ToolHandler{}.Blocking(func(name string, arguments any, _ *ish.Cancellation) (any, error) {
 			callCount[name]++
 			state := stateOf(arguments)
 			return withState(state, fn(state)), nil
@@ -173,7 +183,7 @@ func runOnboarding(client ish.IshClient, directory string) error {
 	}
 
 	// Rust runs the steps in order, feeding each output into the next step.
-	builder, err := ish.CreateWorkflowGraphBuilder(client, ish.WorkflowGraphCreateRequest{Entry: ptr("fetch_user")})
+	builder, err := ish.WorkflowGraphBuilder{}.Create(client, ish.WorkflowGraphCreateRequest{Entry: ptr("fetch_user")})
 	if err != nil {
 		return err
 	}
@@ -192,28 +202,24 @@ func runOnboarding(client ish.IshClient, directory string) error {
 		return err
 	}
 	builder.Close()
-	graph, err := convert[ish.WorkflowGraph](built.Graph)
-	if err != nil {
-		return err
-	}
+	graph := built.Graph
 
-	workflow, err := ish.CreateDurableWorkflow(client,
+	workflow, err := ish.DurableWorkflow{}.Create(client,
 		ish.PersistenceCreateRequest{Path: ptr(filepath.Join(directory, "workflow.db"))},
 		ish.DurableWorkflowOptions{WorkflowId: ptr("wf_onboarding_ada_001")})
 	if err != nil {
 		return err
 	}
 	defer workflow.Close()
-	ctx := context.Background()
-	request := ish.WorkflowGraphRunRequest{Graph: &graph, InitialState: map[string]any{"user_id": "usr_ada"}}
+	request := ish.WorkflowGraphRunRequest{Graph: graph, InitialState: map[string]any{"user_id": "usr_ada"}}
 	fmt.Println("PART 1: Durable onboarding pipeline with step memoization")
-	run1, err := workflow.RunGraph(ctx, request, handlers, nil)
+	run1, err := workflow.RunGraph(request, handlers, nil, nil)
 	if err != nil {
 		return err
 	}
 	fmt.Printf("Run 1 report: %v\n", object(run1.State)["report"])
 	fmt.Printf("Step invocations after run 1: %s\n", counts())
-	run2, err := workflow.RunGraph(ctx, request, handlers, nil)
+	run2, err := workflow.RunGraph(request, handlers, nil, nil)
 	if err != nil {
 		return err
 	}
@@ -224,10 +230,10 @@ func runOnboarding(client ish.IshClient, directory string) error {
 
 func runControlFlowExample(client ish.IshClient) error {
 	fmt.Println("PART 2: Rust-routed fan-out, map, condition loop and connector replay")
-	connector := &memoryConnector{rows: map[[2]string]map[string]any{}}
+	connector := &memoryConnector{rows: map[[2]string]ish.StorageRecord{}}
 	store, err := client.OpenPersistenceConnector(
-		ish.PersistenceOpenConnectorRequest{Mode: ptr(ish.PersistenceOpenConnectorRequestModeMemory)},
-		ish.BlockingStorageHandler(connector.handle), nil)
+		ish.PersistenceOpenConnectorRequest{Mode: ptr(ish.WalModeMemory)},
+		ish.StorageHandler{}.Blocking(connector.handle), nil)
 	if err != nil {
 		return err
 	}
@@ -236,7 +242,7 @@ func runControlFlowExample(client ish.IshClient) error {
 	var mu sync.Mutex
 	calls := 0
 	step := func(fn func(state map[string]any) any) ish.ToolHandler {
-		return ish.BlockingToolHandler(func(_ context.Context, _ string, arguments any) (any, error) {
+		return ish.ToolHandler{}.Blocking(func(_ string, arguments any, _ *ish.Cancellation) (any, error) {
 			mu.Lock()
 			calls++
 			mu.Unlock()
@@ -256,7 +262,7 @@ func runControlFlowExample(client ish.IshClient) error {
 		"verify": noop,
 	}
 
-	builder, err := ish.CreateWorkflowGraphBuilder(client, ish.WorkflowGraphCreateRequest{Entry: ptr("start"), MaxSteps: ptr(int64(24))})
+	builder, err := ish.WorkflowGraphBuilder{}.Create(client, ish.WorkflowGraphCreateRequest{Entry: ptr("start"), MaxSteps: ptr(int64(24))})
 	if err != nil {
 		return err
 	}
@@ -270,8 +276,8 @@ func runControlFlowExample(client ish.IshClient) error {
 			return err
 		}
 	}
-	mapKind := ish.WorkflowGraphAddNodeRequestNodeKindMapFanOut
-	if _, err := builder.AddNode(ish.WorkflowGraphAddNodeRequest{Node: &ish.WorkflowGraphAddNodeRequestNode{
+	mapKind := ish.NodeKindMapFanOut
+	if _, err := builder.AddNode(ish.WorkflowGraphAddNodeRequest{Node: &ish.GraphNode{
 		Id: ptr("map"), Kind: &mapKind, Handler: ptr("map"), ItemsPath: ptr("items"), OutputKey: ptr("mapped"), MaxConcurrency: ptr(int64(2)),
 	}}); err != nil {
 		return err
@@ -290,7 +296,7 @@ func runControlFlowExample(client ish.IshClient) error {
 			return err
 		}
 	}
-	lt := ish.ConditionCompareOpLt
+	lt := ish.CompareOperatorLt
 	if _, err := builder.AddConditional(ish.WorkflowGraphAddConditionalRequest{
 		From:     ptr("verify"),
 		Branches: []ish.ConditionalBranch{{When: ish.ConditionCompare{Op: &lt, Path: ptr("score"), Value: 1.0}, To: ptr("draft")}},
@@ -298,33 +304,30 @@ func runControlFlowExample(client ish.IshClient) error {
 	}); err != nil {
 		return err
 	}
-	if err := builder.SetReducer(ish.WorkflowGraphSetReducerRequest{Field: ptr("ordered"), Reducer: ptr(ish.WorkflowGraphSetReducerRequestReducerAppend)}); err != nil {
+	if err := builder.SetReducer(ish.WorkflowGraphSetReducerRequest{Field: ptr("ordered"), Reducer: ptr(ish.StateReducerAppend)}); err != nil {
 		return err
 	}
-	if err := builder.SetReducer(ish.WorkflowGraphSetReducerRequest{Field: ptr("sum"), Reducer: ptr(ish.WorkflowGraphSetReducerRequestReducerSum)}); err != nil {
+	if err := builder.SetReducer(ish.WorkflowGraphSetReducerRequest{Field: ptr("sum"), Reducer: ptr(ish.StateReducerSum)}); err != nil {
 		return err
 	}
 	built, err := builder.Build(ish.WorkflowGraphBuildRequest{})
 	if err != nil {
 		return err
 	}
-	graph, err := convert[ish.WorkflowGraph](built.Graph)
-	if err != nil {
-		return err
-	}
+	graph := built.Graph
 
 	handle, err := store.HandleID()
 	if err != nil {
 		return err
 	}
-	workflow := ish.BorrowDurableWorkflow(client, handle, ish.DurableWorkflowOptions{WorkflowId: ptr("wf-control-flow-example")})
-	request := ish.WorkflowGraphRunRequest{Graph: &graph, InitialState: map[string]any{"items": []any{"a", "b", "c"}, "score": 0}}
-	first, err := workflow.RunGraph(context.Background(), request, handlers, nil)
+	workflow := ish.DurableWorkflow{}.Borrow(client, handle, ish.DurableWorkflowOptions{WorkflowId: ptr("wf-control-flow-example")})
+	request := ish.WorkflowGraphRunRequest{Graph: graph, InitialState: map[string]any{"items": []any{"a", "b", "c"}, "score": 0}}
+	first, err := workflow.RunGraph(request, handlers, nil, nil)
 	if err != nil {
 		return err
 	}
 	callsAfterFirst := calls
-	replay, err := workflow.RunGraph(context.Background(), request, handlers, nil)
+	replay, err := workflow.RunGraph(request, handlers, nil, nil)
 	if err != nil {
 		return err
 	}

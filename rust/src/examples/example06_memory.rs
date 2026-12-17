@@ -16,7 +16,7 @@ use ish_harness::{
 };
 use serde_json::json;
 
-use super::helpers::{call, calls, descriptors, reply, scripted};
+use super::helpers::{call, calls, reply, scripted};
 
 fn demo_scoped_memory(client: &IshClient) -> Result<(), Box<dyn Error>> {
     println!("=== Example 06: Scoped Memory & AGENTS.md ===");
@@ -68,18 +68,22 @@ fn demo_scoped_memory(client: &IshClient) -> Result<(), Box<dyn Error>> {
             ..Default::default()
         })?
         .results
+        .unwrap_or_default()
     {
         println!(
             "   Found [{}] {} = {}",
-            r.scope.to_uppercase(),
-            r.key,
-            r.content
+            r.scope.unwrap_or_default().to_uppercase(),
+            r.key.unwrap_or_default(),
+            r.content.unwrap_or_default()
         );
     }
 
     // 4. Integrate memory through the request fields; a scripted model uses the memory tools
     println!("4. Attaching Rust-generated memory instructions and tools explicitly:");
-    let tools = descriptors(&store.agent_tools(MemoryAgentToolsRequest::default())?.tools)?;
+    let tools = store
+        .agent_tools(MemoryAgentToolsRequest::default())?
+        .tools
+        .unwrap_or_default();
     let names: Vec<&str> = tools
         .iter()
         .filter_map(|tool| tool.name.as_deref())
@@ -87,7 +91,8 @@ fn demo_scoped_memory(client: &IshClient) -> Result<(), Box<dyn Error>> {
     println!("   Agent tools: {}", names.join(", "));
     let prompt_block = store
         .get_system_prompt_block(MemoryPromptRequest::default())?
-        .prompt_block;
+        .prompt_block
+        .unwrap_or_default();
     let prompt = "What is my preferred output format?";
     let system_prompt = [
         "You are an assistant with scoped memory. Always call recall_memory to look up user preferences before answering.",
@@ -108,10 +113,12 @@ fn demo_scoped_memory(client: &IshClient) -> Result<(), Box<dyn Error>> {
         model: Some(scripted(vec![
             calls(vec![
                 call(
+                    "call_1",
                     "recall_memory",
                     json!({"query": "preferred_format", "scope": "user"}),
                 ),
                 call(
+                    "call_2",
                     "persist_memory",
                     json!({"key": "last_question", "content": "Asked for the preferred output format", "scope": "thread"}),
                 ),
@@ -122,8 +129,11 @@ fn demo_scoped_memory(client: &IshClient) -> Result<(), Box<dyn Error>> {
     };
     println!("   User: {prompt}");
     let result = client.agent_run(request, handlers, None)?;
-    println!("   Assistant: {}", result.content);
-    println!("   Tool calls: {}", result.tool_calls_count);
+    println!("   Assistant: {}", result.content.unwrap_or_default());
+    println!(
+        "   Tool calls: {}",
+        result.tool_calls_count.unwrap_or_default()
+    );
     let persisted = store
         .get(MemoryGetRequest {
             key: Some("last_question".into()),
@@ -156,7 +166,13 @@ fn demo_agents_md(client: &IshClient, directory: &Path) -> Result<(), Box<dyn Er
         },
     )?;
     println!("1. Initial Loaded AGENTS.md:");
-    println!("{}", repo_mem.load(AgentsMdLoadRequest::default())?.content);
+    println!(
+        "{}",
+        repo_mem
+            .load(AgentsMdLoadRequest::default())?
+            .content
+            .unwrap_or_default()
+    );
 
     // Record newly learned pitfall
     println!("2. Recording new pitfall observed during execution...");
@@ -169,7 +185,13 @@ fn demo_agents_md(client: &IshClient, directory: &Path) -> Result<(), Box<dyn Er
     })?;
 
     println!("3. Updated AGENTS.md with Pitfalls Section:");
-    println!("{}", repo_mem.load(AgentsMdLoadRequest::default())?.content);
+    println!(
+        "{}",
+        repo_mem
+            .load(AgentsMdLoadRequest::default())?
+            .content
+            .unwrap_or_default()
+    );
     repo_mem.close()?;
     Ok(())
 }
