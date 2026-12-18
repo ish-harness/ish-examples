@@ -11,10 +11,11 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AgentsMdMemory, IshClient, MemoryStore, ModelHandler } from "ish-harness";
+import { nextReply } from "./helpers.mjs";
 
 function scripted(...responses) {
   const replies = [...responses];
-  return ModelHandler.asynchronous(async () => replies.shift());
+  return ModelHandler.asynchronous(async () => nextReply(replies));
 }
 
 async function demoScopedMemory(client) {
@@ -45,13 +46,13 @@ async function demoScopedMemory(client) {
 
   // 3. Substring search across all scopes
   console.log("3. Substring search across all scopes:");
-  for (const r of (await store.searchAsync({ query: "cluster" })).results) {
-    console.log(`   Found [${r.scope.toUpperCase()}] ${r.key} = ${r.content}`);
+  for (const r of (await store.searchAsync({ query: "cluster" })).results ?? []) {
+    console.log(`   Found [${(r.scope ?? "").toUpperCase()}] ${r.key} = ${r.content}`);
   }
 
   // 4. Integrate memory through the request fields; a scripted model uses the memory tools
   console.log("4. Attaching Rust-generated memory instructions and tools explicitly:");
-  const tools = (await store.agentToolsAsync({})).tools;
+  const tools = (await store.agentToolsAsync({})).tools ?? [];
   console.log(`   Agent tools: ${tools.map((item) => item.name).join(", ")}`);
   const promptBlock = (await store.getSystemPromptBlockAsync({})).prompt_block;
   const prompt = "What is my preferred output format?";

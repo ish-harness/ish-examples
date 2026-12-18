@@ -7,11 +7,12 @@
  * - Inspecting the persisted state snapshot in SQLite WAL
  * - Re-running with the approved action set as the request's approved_actions=[...]
  */
+import assert from "node:assert";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ApprovalRequiredError, IshClient, ModelHandler, PersistenceStore, ToolHandler } from "ish-harness";
-import { canonical } from "./helpers.mjs";
+import { canonical, nextReply } from "./helpers.mjs";
 
 const executions = [];
 
@@ -65,7 +66,7 @@ async function demoApproval(client, persistence) {
     user_prompt: prompt,
     persistence_handle: persistence.handleId(),
   };
-  const handlers = { tools: TOOLS, model: ModelHandler.asynchronous(async () => replies.shift()) };
+  const handlers = { tools: TOOLS, model: ModelHandler.asynchronous(async () => nextReply(replies)) };
 
   console.log("=== Example 08: Interactive Approval Gates & State Snapshots ===");
   console.log(`User: ${prompt}`);
@@ -80,6 +81,7 @@ async function demoApproval(client, persistence) {
   } catch (gate) {
     if (!(gate instanceof ApprovalRequiredError)) throw gate;
     const details = gate.typedDetails();
+    assert(details?.snapshot_id !== undefined && details.action !== undefined);
     savedSnapshotId = details.snapshot_id;
     savedAction = details.action;
     console.log("1. Approval gate triggered");

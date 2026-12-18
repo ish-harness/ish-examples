@@ -1089,9 +1089,9 @@ checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
 
 [[package]]
 name = "ish-caps"
-version = "0.1.7"
+version = "0.1.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b6669c0aeef016d1a2bbe6ffd738457596fea60883249361e8af35306154518b"
+checksum = "c1ca26f4450d44b314f2e601fd90a2251319f59577f0e599399fca4caf4b48a4"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1112,9 +1112,9 @@ dependencies = [
 
 [[package]]
 name = "ish-context"
-version = "0.1.7"
+version = "0.1.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "822c9ac1eb9b664e0f001454e055c07888ba3c7acb3248d0ae0144bb98d5cef3"
+checksum = "fa020ba66a42837ca5c510bfad29bd8de36e2f0f614080cea6b5e232d3b775b8"
 dependencies = [
  "hex",
  "ish-data-plane",
@@ -1131,9 +1131,9 @@ dependencies = [
 
 [[package]]
 name = "ish-core"
-version = "0.1.7"
+version = "0.1.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9f887cd231ed2b5c897e5ffe41edbb2a6f01ed0ffe41b56c1fd564c5dd91cbee"
+checksum = "9cf680f45abb8d060ae92d24251f2877e9fd2d28372b11aa9ddb394574b0b4ec"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1173,9 +1173,9 @@ dependencies = [
 
 [[package]]
 name = "ish-data-plane"
-version = "0.1.7"
+version = "0.1.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c2d827694adfc8cf5a0551cbb23fa13e5e6e792b535c729e998db60845a2ffd7"
+checksum = "590d5e9fb0fa93ca1fe14f4ed5debd47f0d075e32e80a5b7962304ceda9c1282"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1198,9 +1198,9 @@ dependencies = [
 
 [[package]]
 name = "ish-engine"
-version = "0.1.7"
+version = "0.1.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8e79e0d8f4a2ce3ae9f01b20eb9e3dd95b04ec25764a60f6efc7a42968d6d882"
+checksum = "c1490ca40b937f8eb4fd1c21f6ce1cbc29bb12f8f4f00f3dc538eda28070ed3a"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1223,9 +1223,9 @@ dependencies = [
 
 [[package]]
 name = "ish-eval"
-version = "0.1.7"
+version = "0.1.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3bb7d405002e6c52a73e2124cb9cc7e375f4e00efd4770daac57fc0a513c9695"
+checksum = "cd44d0a1c00bdd80753921ad5d19c5eac6e78f022d995df719bcb870d203e89e"
 dependencies = [
  "ish-data-plane",
  "serde",
@@ -1244,9 +1244,9 @@ dependencies = [
 
 [[package]]
 name = "ish-harness"
-version = "0.1.7"
+version = "0.1.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "972a76d8bb8616e89c7ccd39db2431959a38c88db51b976cc465828735200224"
+checksum = "bc3cc50562b66c17cba2cb5ae2b28c88d6ce6313167f6dbeb69be5f750948337"
 dependencies = [
  "futures",
  "ish-core",
@@ -1258,9 +1258,9 @@ dependencies = [
 
 [[package]]
 name = "ish-models"
-version = "0.1.7"
+version = "0.1.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "90d84a40accb7583f8fcd58d5cf880a8a03b797729bb9c6f32b2dc320f8c9f54"
+checksum = "c5ec6afcf61f03d4e40618c82092be8207983b6e687a7928ac52d6054136e692"
 dependencies = [
  "async-trait",
  "eventsource-stream",
@@ -1276,9 +1276,9 @@ dependencies = [
 
 [[package]]
 name = "ish-server"
-version = "0.1.7"
+version = "0.1.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "70e76efd64b8a10eaedf4895882a8d3f048b2281282a18e1ba018869666a69f5"
+checksum = "6eda5f408db55b4445b855ee0e056fca2a6045a8cc87b043924c02823d088e66"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1308,9 +1308,9 @@ dependencies = [
 
 [[package]]
 name = "ish-storage"
-version = "0.1.7"
+version = "0.1.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "445e7f2f8db281a79e5709d1a76f740ff9d32aaac698475ba80f944477498164"
+checksum = "e4ee1bba6b7379e2a6a264b32cf39c0043491f924a4e54652900061eaab19b83"
 dependencies = [
  "chrono",
  "ish-data-plane",
@@ -1327,9 +1327,9 @@ dependencies = [
 
 [[package]]
 name = "ish-testkit"
-version = "0.1.7"
+version = "0.1.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4a12ba4ccc7aa4d31a0a793f5007d9ba3bb6ee2ebf2372ddf06b630db54a2df6"
+checksum = "bcde2526a1ea2a9fc88f19f91ae5758fec29d674d7e80e65e1b31748b0b4a343"
 dependencies = [
  "ish-data-plane",
  "ish-engine",
@@ -1340,9 +1340,9 @@ dependencies = [
 
 [[package]]
 name = "ish-workflows"
-version = "0.1.7"
+version = "0.1.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fbdbfa1f8a5ecddad871aab6ffe3528a2d0e44c07e426fc3e0e7beaf5fb68c97"
+checksum = "73a92f2263669bc0543a108b72298b46c3a38e6a1e159016950b2a183913c719"
 dependencies = [
  "async-trait",
  "futures",

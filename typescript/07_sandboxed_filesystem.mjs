@@ -12,10 +12,11 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CodeEvaluator, IshClient, ModelHandler, PermissionsManager, Sandbox } from "ish-harness";
+import { nextReply } from "./helpers.mjs";
 
 function scripted(...responses) {
   const replies = [...responses];
-  return ModelHandler.asynchronous(async () => replies.shift());
+  return ModelHandler.asynchronous(async () => nextReply(replies));
 }
 
 async function main(sandboxDir) {
@@ -24,7 +25,7 @@ async function main(sandboxDir) {
 
   // 1. Create the sandbox and retrieve its tools
   const sandbox = await Sandbox.createAsync(client, { root_dir: sandboxDir });
-  const fsTools = (await sandbox.agentToolsAsync({})).tools;
+  const fsTools = (await sandbox.agentToolsAsync({})).tools ?? [];
   console.log(`1. Loaded ${fsTools.length} filesystem tools: ${fsTools.map((item) => item.name).join(", ")}`);
 
   // 2. Write and Read a file

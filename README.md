@@ -56,12 +56,12 @@ The other languages use the same numbering and file name pattern:
 
 | Language | Version | Package |
 | :--- | :--- | :--- |
-| Python | 3.11+ | `ish-harness` 0.1.7 (PyPI) |
-| TypeScript | Node.js 22+ | `ish-harness` 0.1.7 (npm) |
-| Rust | 1.97+ | `ish-harness` 0.1.7 (crates.io) |
-| Go | 1.26+ | `github.com/ish-harness/ish-harness/sdks/go` v0.1.7 |
-| C# | .NET 10+ | `Ish.Harness` 0.1.7 (NuGet) |
-| Java | JDK 25+ | `io.github.ish-harness:ish-harness` 0.1.7 (Maven Central) |
+| Python | 3.11+ | `ish-harness` 0.1.8 (PyPI) |
+| TypeScript | Node.js 22+ | `ish-harness` 0.1.8 (npm) |
+| Rust | 1.97+ | `ish-harness` 0.1.8 (crates.io) |
+| Go | 1.26+ | `github.com/ish-harness/ish-harness/sdks/go` v0.1.8 |
+| C# | .NET 10+ | `Ish.Harness` 0.1.8 (NuGet) |
+| Java | JDK 25+ | `io.github.ish-harness:ish-harness` 0.1.8 (Maven Central) |
 
 ### Model provider keys
 
@@ -80,7 +80,7 @@ Every SDK calls the shared Rust core (`libish_core`, C ABI 4.0). The Python whee
 Install from PyPI. Example 09 also needs `httpx` for its HTTP client calls.
 
 ```bash
-pip install ish-harness==0.1.7 httpx
+pip install ish-harness==0.1.8 httpx
 python python/02_workflows.py
 ```
 
@@ -104,7 +104,7 @@ python python/11_cli_coding_agent.py
 
 ## TypeScript (`typescript/`)
 
-Install `ish-harness` 0.1.7 from npm, then run each example with Node.js 22+:
+Install `ish-harness` 0.1.8 from npm, then run each example with Node.js 22+:
 
 ```bash
 (cd typescript && npm install)

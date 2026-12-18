@@ -8,10 +8,11 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { IshClient, ModelHandler, Sandbox } from "ish-harness";
+import { nextReply } from "./helpers.mjs";
 
 function scripted(...responses) {
   const replies = [...responses];
-  return ModelHandler.asynchronous(async () => replies.shift());
+  return ModelHandler.asynchronous(async () => nextReply(replies));
 }
 
 async function main(workspace) {

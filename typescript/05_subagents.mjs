@@ -7,14 +7,15 @@
  * - Scripted host models for both agents, so it runs offline
  */
 import { IshClient, ModelHandler, ToolHandler } from "ish-harness";
+import { nextReply } from "./helpers.mjs";
 
 function scripted(...responses) {
   const replies = [...responses];
-  return ModelHandler.asynchronous(async () => replies.shift());
+  return ModelHandler.asynchronous(async () => nextReply(replies));
 }
 
 // 1. Specialized tools for subagents
-const searchMarketData = async (name, { sector }) =>
+const searchMarketData = async (name, /** @type {any} */ { sector }) =>
   `Sector ${sector}: Growth 14.2% YoY, Top driver: Cloud AI infrastructure.`;
 
 const SEARCH_MARKET_DATA = {
@@ -67,7 +68,7 @@ async function demoSyncIsolatedDelegation() {
   console.log(`User: ${lead.user_prompt}`);
   const res = await client.agentRunAsync(lead, leadHandlers);
   console.log(`Lead Strategist Response: ${res.content}`);
-  console.log(`Parent conversation history turns: ${res.history.length}`);
+  console.log(`Parent conversation history turns: ${(res.history ?? []).length}`);
   console.log("Notice: Subagent tool calls and internal deliberations were isolated to the child!");
   await client.closeAsync();
 }
