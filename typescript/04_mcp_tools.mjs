@@ -8,6 +8,7 @@
  */
 import { createServer } from "node:http";
 import { IshClient, McpClient, McpServer, ModelHandler, ToolHandler } from "ish-harness";
+import { nextReply } from "./helpers.mjs";
 
 const PRICES = { AAPL: 224.5, GOOG: 178.3, MSFT: 418.2, TSLA: 250.1 };
 const RATES = { USD: 1.0, EUR: 0.92, GBP: 0.77, JPY: 152.0 };
@@ -94,7 +95,7 @@ async function main() {
   let mcp = null;
   try {
     mcp = await McpClient.createAsync(client, { url: `http://127.0.0.1:${http.address().port}/mcp` });
-    const tools = (await mcp.agentToolsAsync({})).tools;
+    const tools = (await mcp.agentToolsAsync({})).tools ?? [];
     console.log("Remote MCP tools:");
     for (const item of tools) console.log(`- ${item.name}: ${item.description}`);
 
@@ -112,7 +113,7 @@ async function main() {
       user_prompt: "Look up GOOG.",
       tools,
     };
-    const result = await client.agentRunAsync(request, { model: ModelHandler.asynchronous(async () => replies.shift()) });
+    const result = await client.agentRunAsync(request, { model: ModelHandler.asynchronous(async () => nextReply(replies)) });
     console.log(`Agent response: ${result.content}`);
   } finally {
     if (mcp !== null) await mcp.closeAsync();

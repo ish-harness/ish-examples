@@ -113,7 +113,7 @@ async def demo_native_http_server(client: IshClient):
 
     server = await client.open_http_server_async(
         HttpServerOpenRequest(
-            handlers=[ServerHandler(ServerHandler.RUN), ServerHandler(ServerHandler.STREAM)],
+            handlers=[ServerHandler.RUN, ServerHandler.STREAM],
             options=HttpServerOptions(host="127.0.0.1", port=0),
         ),
         {

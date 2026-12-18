@@ -11,3 +11,15 @@ export function canonical(value) {
   };
   return JSON.stringify(normalize(value));
 }
+
+/**
+ * The next scripted model reply; running out of replies is an error, as in every other language.
+ * @template T
+ * @param {T[]} replies
+ * @returns {T}
+ */
+export function nextReply(replies) {
+  const reply = replies.shift();
+  if (reply === undefined) throw new Error("scripted model has no response left");
+  return reply;
+}

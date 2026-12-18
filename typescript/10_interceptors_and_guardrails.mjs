@@ -6,12 +6,13 @@
  * lifecycle_observers attaches the Rust-backed MetricsInterceptor so Rust
  * records the metrics itself.
  */
+import assert from "node:assert";
 import { GuardrailViolationError, IshClient, LifecycleHandler, MetricsInterceptor, ModelHandler, ToolHandler } from "ish-harness";
-import { canonical } from "./helpers.mjs";
+import { canonical, nextReply } from "./helpers.mjs";
 
-const searchKnowledge = async (name, { topic }) => `Knowledge on ${topic}: quantum computing uses qubits.`;
+const searchKnowledge = async (name, /** @type {any} */ { topic }) => `Knowledge on ${topic}: quantum computing uses qubits.`;
 
-const readVault = async (name, { entry }) => `Vault entry ${entry}: restricted launch codes.`;
+const readVault = async (name, /** @type {any} */ { entry }) => `Vault entry ${entry}: restricted launch codes.`;
 
 const SEARCH_KNOWLEDGE = {
   descriptor: {
@@ -32,7 +33,7 @@ const READ_VAULT = {
 
 function scripted(...responses) {
   const replies = [...responses];
-  return ModelHandler.asynchronous(async () => replies.shift());
+  return ModelHandler.asynchronous(async () => nextReply(replies));
 }
 
 async function main() {
@@ -46,6 +47,7 @@ async function main() {
   };
 
   const observer = (await metrics.observerAsync({})).observer;
+  assert(observer !== undefined);
   const request = {
     agent_name: "secure_assistant",
     system_prompt: "Answer briefly using the supplied knowledge tool.",

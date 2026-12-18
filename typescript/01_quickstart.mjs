@@ -8,11 +8,12 @@
  * - A scripted host model that answers offline: first it calls both tools, then it answers
  */
 import { IshClient, ModelHandler, ToolHandler } from "ish-harness";
+import { nextReply } from "./helpers.mjs";
 
 // 1. Host tools: the descriptor tells the model what the tool is, the handler runs it
-const getWeather = async (name, { city }) => `Weather in ${city}: 72°F, Clear skies`;
+const getWeather = async (name, /** @type {any} */ { city }) => `Weather in ${city}: 72°F, Clear skies`;
 
-const calculateTripCost = async (name, { days, hotel_rate, flight_cost }) =>
+const calculateTripCost = async (name, /** @type {any} */ { days, hotel_rate, flight_cost }) =>
   `Estimated trip cost for ${days} days: $${(days * hotel_rate + flight_cost).toFixed(2)}`;
 
 const TOOLS = [
@@ -49,7 +50,7 @@ function scriptedModel() {
     },
     { content: "Tokyo is 72°F with clear skies. The 5-day trip is about $1650.00." },
   ];
-  return ModelHandler.asynchronous(async () => replies.shift());
+  return ModelHandler.asynchronous(async () => nextReply(replies));
 }
 
 async function main() {

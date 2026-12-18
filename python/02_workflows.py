@@ -107,7 +107,7 @@ def fields(record):
 
 def add_step(builder, node_id, **options):
     builder.add_node(WorkflowGraphAddNodeRequest(
-        node=GraphNode(id=node_id, kind=NodeKind(NodeKind.STEP), handler=node_id, **options)))
+        node=GraphNode(id=node_id, kind=NodeKind.STEP, handler=node_id, **options)))
 
 
 def add_edge(builder, source, target):
@@ -171,7 +171,7 @@ async def run_control_flow_example(client: IshClient):
     print("PART 2: Rust-routed fan-out, map, condition loop and connector replay")
     connector = MemoryConnector()
     store = await client.open_persistence_connector_async(
-        PersistenceOpenConnectorRequest(mode=WalMode(WalMode.MEMORY)), StorageHandler.blocking(connector.handle))
+        PersistenceOpenConnectorRequest(mode=WalMode.MEMORY), StorageHandler.blocking(connector.handle))
     calls = []
 
     def step(name, fn):
@@ -197,7 +197,7 @@ async def run_control_flow_example(client: IshClient):
     add_step(builder, "right")
     add_step(builder, "join", join=True)
     builder.add_node(WorkflowGraphAddNodeRequest(node=GraphNode(
-        id="map", kind=NodeKind(NodeKind.MAP_FAN_OUT), handler="map", items_path="items", output_key="mapped", max_concurrency=2)))
+        id="map", kind=NodeKind.MAP_FAN_OUT, handler="map", items_path="items", output_key="mapped", max_concurrency=2)))
     add_step(builder, "draft", max_visits=4)
     add_step(builder, "verify")
     builder.add_parallel(WorkflowGraphAddParallelRequest(from_="start", targets=["left", "right"]))
@@ -208,11 +208,11 @@ async def run_control_flow_example(client: IshClient):
     add_edge(builder, "draft", "verify")
     builder.add_conditional(WorkflowGraphAddConditionalRequest(
         from_="verify",
-        branches=[ConditionalBranch(when=ConditionCompare(op=CompareOperator(CompareOperator.LT), path="score", value=1.0), to="draft")],
+        branches=[ConditionalBranch(when=ConditionCompare(op=CompareOperator.LT, path="score", value=1.0), to="draft")],
         default="END",
     ))
-    builder.set_reducer(WorkflowGraphSetReducerRequest(field="ordered", reducer=StateReducer(StateReducer.APPEND)))
-    builder.set_reducer(WorkflowGraphSetReducerRequest(field="sum", reducer=StateReducer(StateReducer.SUM)))
+    builder.set_reducer(WorkflowGraphSetReducerRequest(field="ordered", reducer=StateReducer.APPEND))
+    builder.set_reducer(WorkflowGraphSetReducerRequest(field="sum", reducer=StateReducer.SUM))
     graph = builder.build(WorkflowGraphBuildRequest()).graph
     builder.close()
 

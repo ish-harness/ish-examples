@@ -8,7 +8,7 @@
  * - A scripted host model, so it runs offline
  */
 import { IshClient, ModelHandler, ToolHandler } from "ish-harness";
-import { canonical } from "./helpers.mjs";
+import { canonical, nextReply } from "./helpers.mjs";
 
 // 1. Custom tool (a stream and the HTTP server call blocking handlers)
 const getSystemLoad = () => "CPU: 18.4%, Memory: 6.2GB / 32GB, Active Goroutines/Tasks: 42";
@@ -29,7 +29,7 @@ function scriptedModel() {
     { content: "15 * 8 is 120." },
     { content: "Bonjour !" },
   ];
-  return ModelHandler.blocking(() => replies.shift());
+  return ModelHandler.blocking(() => nextReply(replies));
 }
 
 const HANDLERS = { tools: [SYSTEM_LOAD_TOOL], model: scriptedModel() };
@@ -120,7 +120,7 @@ async function demoNativeHttpServer(client) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ prompt: "What is 15 * 8?" }),
     });
-    const runData = await runResponse.json();
+    const runData = /** @type {any} */ (await runResponse.json());
     console.log(`2. POST /run -> Status ${runResponse.status}`);
     console.log(`   Output: ${runData.content}`);
     console.log(`   Trace recorded: ${String(Boolean(runData.trace_id))}`);
