@@ -1,3 +1,4 @@
+// Helpers shared by the Go examples: error handling, the scripted host model and canonical printing.
 package main
 
 import (
@@ -6,55 +7,58 @@ import (
 	"sync"
 
 	"github.com/ish-harness/ish-harness/sdks/go/ish"
+	"github.com/ish-harness/ish-harness/sdks/go/ish/types"
 )
 
-// ptr returns a pointer to v (the generated request types use pointers for optional fields).
-func ptr[T any](v T) *T { return &v }
-
-// object reads a callback's JSON arguments as an object.
-func object(arguments any) map[string]any {
-	m, _ := arguments.(map[string]any)
-	return m
+// must returns value, or stops the example with err; main reports it as "Example error".
+func must[T any](value T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return value
 }
 
-// hostTool pairs a tool descriptor with a blocking handler.
-func hostTool(name, description string, parameters map[string]any, fn func(args map[string]any) (any, error)) ish.HostTool {
-	handler := ish.ToolHandler{}.Blocking(func(_ string, arguments any, _ *ish.Cancellation) (any, error) {
-		return fn(object(arguments))
-	})
-	return ish.HostTool{
-		Descriptor: &ish.ToolDescriptor{Name: &name, Description: &description, Parameters: parameters},
-		Handler:    &handler,
+// check stops the example with err, for calls that return only an error.
+func check(err error) {
+	if err != nil {
+		panic(err)
 	}
 }
 
 // call builds one model tool call.
-func call(id, name string, arguments map[string]any) ish.ToolCall {
-	return ish.ToolCall{Id: &id, Name: &name, Arguments: arguments}
+func call(id, name string, arguments map[string]any) types.ToolCall {
+	return types.ToolCall{ID: id, Name: name, Arguments: arguments}
 }
 
-// scripted is a host model that answers from a fixed list of responses, one per model turn.
-func scripted(responses ...ish.ModelResponse) *ish.ModelHandler {
+// scripted is a host model, set as an agent's ModelHandler, that answers from a fixed list of responses, one per model turn.
+func scripted(responses ...types.ModelResponse) func(types.HostModelRequest, *ish.ModelChunks) (types.ModelResponse, error) {
 	var mu sync.Mutex
 	next := 0
-	handler := ish.ModelHandler{}.Blocking(func(_ ish.HostModelRequest, _ *ish.ModelChunks, _ *ish.Cancellation) (ish.ModelResponse, error) {
+	return func(types.HostModelRequest, *ish.ModelChunks) (types.ModelResponse, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		if next >= len(responses) {
-			return ish.ModelResponse{}, fmt.Errorf("scripted model has no response for turn %d", next+1)
+			return types.ModelResponse{}, fmt.Errorf("scripted model has no response for turn %d", next+1)
 		}
 		response := responses[next]
 		next++
 		return response, nil
-	})
-	return &handler
+	}
 }
 
 // reply is a final model answer.
-func reply(content string) ish.ModelResponse { return ish.ModelResponse{Content: &content} }
+func reply(content string) types.ModelResponse { return types.ModelResponse{Content: &content} }
 
 // callsReply is a model turn that calls tools.
-func callsReply(calls ...ish.ToolCall) ish.ModelResponse { return ish.ModelResponse{ToolCalls: calls} }
+func callsReply(calls ...types.ToolCall) types.ModelResponse {
+	return types.ModelResponse{ToolCalls: &calls}
+}
+
+// object reads a JSON value as an object.
+func object(value any) map[string]any {
+	m, _ := value.(map[string]any)
+	return m
+}
 
 // canonical prints a value as compact JSON with sorted keys, the same text every language prints.
 func canonical(v any) string {
@@ -70,7 +74,7 @@ func canonical(v any) string {
 	return string(out)
 }
 
-// number reads a JSON number argument: a callback receives int64 for a whole number and float64 for one with a fraction.
+// number reads a JSON number argument: a function receives int64 for a whole number and float64 for one with a fraction.
 func number(v any) float64 {
 	switch n := v.(type) {
 	case int64:
@@ -79,13 +83,4 @@ func number(v any) float64 {
 		return n
 	}
 	return 0
-}
-
-// val reads an optional member: the value, or the zero value when Rust left it absent.
-func val[T any](p *T) T {
-	var zero T
-	if p == nil {
-		return zero
-	}
-	return *p
 }

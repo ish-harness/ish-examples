@@ -1,84 +1,57 @@
 """Example 09: Real-Time Streaming & Zero-Dependency HTTP/SSE Server.
 
 Demonstrates:
-- In-process real-time token and tool event streaming through an AgentStream
-- Native HTTP & SSE API server (AgentHttpServer over the Rust HTTP server)
+- In-process real-time token and tool event streaming through an AgentStream (agent.stream)
+- Native HTTP & SSE API server (HttpServer over the Rust HTTP server, its handlers given as Tool values)
 - Making client requests to GET /health, POST /run, and GET /stream (SSE)
-- A scripted host model, so it runs offline
+- A scripted host model (the model_handler member), so it runs offline
 """
 import asyncio
 import json
 
 import httpx
 
-from ish import (
-    AgentHandlers,
-    AgentRunRequest,
-    ClientOptions,
-    HostTool,
-    HttpServerAddressRequest,
-    HttpServerOpenRequest,
-    HttpServerOptions,
-    ServerHandler,
-    HttpServerStartRequest,
-    HttpServerStopRequest,
-    IshClient,
-    ModelHandler,
-    ModelResponse,
-    ToolCall,
-    ToolDescriptor,
-    ToolHandler,
-)
+from ish import Agent, HttpServer, Tool
 
 
-# 1. Custom tool (a stream and the HTTP server call blocking handlers)
-def get_system_load(name, arguments, cancellation):
+# 1. Custom tool (a stream and the HTTP server call blocking functions)
+def get_system_load(arguments, cancellation):
     return "CPU: 18.4%, Memory: 6.2GB / 32GB, Active Goroutines/Tasks: 42"
 
 
-SYSTEM_LOAD_TOOL = HostTool(
-    descriptor=ToolDescriptor(
-        name="get_system_load",
-        description="Check current system CPU and memory load.",
-        parameters={"type": "object", "properties": {}},
-    ),
-    handler=ToolHandler.blocking(get_system_load),
+SYSTEM_LOAD_TOOL = Tool("get_system_load", "Check current system CPU and memory load.", "", get_system_load)
+
+
+def scripted_model():
+    replies = iter([
+        {"tool_calls": [{"id": "call_1", "name": "get_system_load", "arguments": {}}]},
+        {"content": "CPU load is 18.4% and memory use is 6.2GB of 32GB."},
+        {"content": "15 * 8 is 120."},
+        {"content": "Bonjour !"},
+    ])
+
+    def reply(request, chunks):
+        return next(replies)
+
+    return reply
+
+
+AGENT = Agent(
+    name="stream_demo_agent",
+    instructions="You are a real-time system monitoring assistant.",
+    tools=[SYSTEM_LOAD_TOOL],
+    model_handler=scripted_model(),
 )
 
 
-def scripted_model() -> ModelHandler:
-    replies = iter([
-        ModelResponse(tool_calls=[ToolCall(id="call_1", name="get_system_load", arguments={})]),
-        ModelResponse(content="CPU load is 18.4% and memory use is 6.2GB of 32GB."),
-        ModelResponse(content="15 * 8 is 120."),
-        ModelResponse(content="Bonjour !"),
-    ])
-
-    def reply(request, chunks, cancellation):
-        return next(replies)
-
-    return ModelHandler.blocking(reply)
-
-
-HANDLERS = AgentHandlers(tools=[SYSTEM_LOAD_TOOL], model=scripted_model())
-
-
-def agent_request(prompt: str) -> AgentRunRequest:
-    return AgentRunRequest(
-        agent_name="stream_demo_agent",
-        system_prompt="You are a real-time system monitoring assistant.",
-        user_prompt=prompt,
-    )
-
-
-async def demo_in_process_streaming(client: IshClient):
+async def demo_in_process_streaming():
     print("PART 1: In-Process Real-Time Event Streaming")
 
     prompt = "Check current system load and summarize in 2 sentences."
     print(f"User: {prompt}")
 
     token_count = 0
-    async with client.agent_stream(agent_request(prompt), HANDLERS) as stream:
+    async with AGENT.stream(prompt) as stream:
         async for event in stream:
             if event.event_type == "token":
                 print(f"   Event: token {event.data}")
@@ -90,40 +63,38 @@ async def demo_in_process_streaming(client: IshClient):
     print(f"   Streamed {token_count} token chunks.")
 
 
-async def demo_native_http_server(client: IshClient):
-    print("PART 2: Native Zero-Dependency HTTP & SSE Server (AgentHttpServer)")
+async def demo_native_http_server():
+    print("PART 2: Native Zero-Dependency HTTP & SSE Server (HttpServer)")
 
     streams = {}
 
-    # The server calls these handlers: run answers POST /run, stream/stream_next/stream_close
+    # The server calls these functions: run answers POST /run, stream/stream_next/stream_close
     # feed GET /stream one event at a time.
-    def run(name, arguments, cancellation):
-        result = client.agent_run(agent_request(arguments["prompt"]), HANDLERS)
+    def run(arguments, cancellation):
+        result = AGENT.run(arguments["prompt"])
         return {"content": result.content, "trace_id": result.trace_id}
 
-    def stream_open(name, arguments, cancellation):
-        streams[arguments["request_id"]] = client.agent_stream(agent_request(arguments["prompt"]), HANDLERS)
+    def stream_open(arguments, cancellation):
+        streams[arguments["request_id"]] = AGENT.stream(arguments["prompt"])
 
-    def stream_next(name, arguments, cancellation):
+    def stream_next(arguments, cancellation):
         event = next(streams[arguments["request_id"]], None)
         return {"events": [] if event is None else [event], "done": event is None}
 
-    def stream_close(name, arguments, cancellation):
+    def stream_close(arguments, cancellation):
         streams.pop(arguments["request_id"]).close()
 
-    server = await client.open_http_server_async(
-        HttpServerOpenRequest(
-            handlers=[ServerHandler.RUN, ServerHandler.STREAM],
-            options=HttpServerOptions(host="127.0.0.1", port=0),
-        ),
-        {
-            "run": ToolHandler.blocking(run),
-            "stream": ToolHandler.blocking(stream_open),
-            "stream_next": ToolHandler.blocking(stream_next),
-            "stream_close": ToolHandler.blocking(stream_close),
-        },
+    server = HttpServer(
+        [
+            Tool("run", "Answer POST /run.", "prompt: string", run),
+            Tool("stream", "Open the stream of GET /stream.", "request_id: string, prompt: string", stream_open),
+            Tool("stream_next", "Pull the next event of GET /stream.", "request_id: string", stream_next),
+            Tool("stream_close", "Close the stream of GET /stream.", "request_id: string", stream_close),
+        ],
+        host="127.0.0.1",
+        port=0,
     )
-    port = (await server.start_async(HttpServerStartRequest())).port
+    port = server.start().port
 
     try:
         async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}", timeout=15.0) as http:
@@ -156,18 +127,14 @@ async def demo_native_http_server(client: IshClient):
                 print(f"   SSE token data: {token_text}")
 
     finally:
-        await server.stop_async(HttpServerStopRequest())
-        await server.close_async()
+        server.stop()
+        server.close()
 
 
 async def main():
     print("=== Example 09: Streaming & HTTP/SSE Server ===")
-    client = await IshClient.open_async(ClientOptions())
-    try:
-        await demo_in_process_streaming(client)
-        await demo_native_http_server(client)
-    finally:
-        await client.close_async()
+    await demo_in_process_streaming()
+    await demo_native_http_server()
 
 
 if __name__ == "__main__":

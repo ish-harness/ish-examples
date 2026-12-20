@@ -5,53 +5,33 @@ using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
-using System.Threading.Tasks;
-using Ish.Harness;
+using Ish.Harness.Types;
 
 namespace Ish.Examples;
 
-/// <summary>Small helpers shared by the examples: host tools, a scripted host model and canonical JSON output.</summary>
+/// <summary>Small helpers shared by the examples: a scripted host model and canonical JSON output.</summary>
 public static class Helpers
 {
-    /// <summary>A host tool the agent's model can call: the descriptor tells the model what it is, the handler runs it.</summary>
-    public static HostTool MakeTool(string name, string description, object parameters, Func<JsonElement, object?> execute, bool requiresApproval = false) => new()
-    {
-        Descriptor = new ToolDescriptor
-        {
-            Name = name,
-            Description = description,
-            Parameters = JsonSerializer.SerializeToElement(parameters),
-            RequiresApproval = requiresApproval ? true : null,
-        },
-        Handler = ToolHandler.Blocking((_, arguments, _) => JsonSerializer.SerializeToElement(execute(arguments))),
-    };
-
-    /// <summary>A host subagent: the handler receives the task arguments (prompt, ...) and returns its answer.</summary>
-    public static HostSubagent MakeSubagent(string name, string description, Func<JsonElement, object?> execute) => new()
-    {
-        Descriptor = new HostSubagentDescriptor { Name = name, Description = description },
-        Handler = ToolHandler.Blocking((_, arguments, _) => JsonSerializer.SerializeToElement(execute(arguments))),
-    };
-
     /// <summary>One model tool call.</summary>
-    public static ToolCall Call(string id, string name, object arguments) => new() { Id = id, Name = name, Arguments = JsonSerializer.SerializeToElement(arguments) };
+    public static ToolCall Call(string id, string name, object arguments) =>
+        new() { Id = id, Name = name, Arguments = JsonSerializer.SerializeToNode(arguments)!.AsObject() };
 
     /// <summary>A model turn that calls tools.</summary>
-    public static ModelResponse Calls(params ToolCall[] calls) => new() { ToolCalls = calls };
+    public static ModelResponse Calls(params ToolCall[] calls) => new() { ToolCalls = [.. calls] };
 
     /// <summary>A final model answer.</summary>
     public static ModelResponse Reply(string content) => new() { Content = content };
 
-    /// <summary>A host model that answers from a fixed list of responses, one per model turn.</summary>
-    public static ModelHandler Scripted(params ModelResponse[] responses)
+    /// <summary>A host model that answers from a fixed list of responses, one per model turn: an agent's model handler calls it.</summary>
+    public static Func<ModelResponse> Scripted(params ModelResponse[] responses)
     {
         var next = 0;
-        return ModelHandler.Blocking((_, _, _) =>
+        return () =>
         {
             var index = Interlocked.Increment(ref next) - 1;
             if (index >= responses.Length) throw new InvalidOperationException($"scripted model has no response for turn {index + 1}");
             return responses[index];
-        });
+        };
     }
 
     /// <summary>Finds the shared python/skills directory by walking up from the working and the output directory.</summary>
@@ -77,12 +57,11 @@ public static class Helpers
     /// <summary>A JSON array of strings, the same text every language prints.</summary>
     public static string JsonList(IEnumerable<string> items) => JsonSerializer.Serialize(items, new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
 
+    /// <summary>A JSON value returned by the SDK (a state, a payload, an event's data) as a node to read members from.</summary>
+    public static JsonNode? Json(object? value) => value as JsonNode ?? JsonSerializer.SerializeToNode(value);
+
     /// <summary>Compact JSON with sorted keys and whole numbers without a fraction: the same text every language prints.</summary>
-    public static string Canonical(object? value)
-    {
-        var node = value is JsonNode n ? n : JsonSerializer.SerializeToNode(value);
-        return Sort(node)?.ToJsonString() ?? "null";
-    }
+    public static string Canonical(object? value) => Sort(Json(value))?.ToJsonString() ?? "null";
 
     private static JsonNode? Sort(JsonNode? node)
     {

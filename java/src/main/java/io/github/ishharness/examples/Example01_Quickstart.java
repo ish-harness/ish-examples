@@ -2,13 +2,8 @@ package io.github.ishharness.examples;
 
 import static io.github.ishharness.examples.Helpers.*;
 
-import io.github.ishharness.AgentHandlers;
-import io.github.ishharness.AgentRunRequest;
-import io.github.ishharness.ClientOptions;
-import io.github.ishharness.HostTool;
-import io.github.ishharness.IshClient;
-import io.github.ishharness.ToolDescriptor;
-import io.github.ishharness.ToolHandler;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.github.ishharness.*;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -17,30 +12,30 @@ import java.util.Map;
  * Example 01: Quickstart.
  *
  * <ul>
- *   <li>Opening the explicit IshClient
- *   <li>Two host tools, each a ToolDescriptor plus a ToolHandler
- *   <li>One typed AgentRunRequest answered by one typed AgentRunResponse
- *   <li>A scripted host model that answers offline: first it calls both tools, then it answers
+ *   <li>Two tools, each a plain function with a name, a description and its parameters
+ *   <li>One Agent value: no client to open, no request object to build
+ *   <li>agent.run(prompt) answered by one typed AgentRunResponse
+ *   <li>A scripted host model (the agent's model handler) that answers offline: first it calls both
+ *       tools, then it answers
  * </ul>
  */
 public final class Example01_Quickstart {
+    // 1. Tools are plain functions of (arguments, cancellation)
+    static Object getWeather(ObjectNode arguments, Cancellation cancellation) {
+        return "Weather in " + arguments.get("city").asText() + ": 72°F, Clear skies";
+    }
+
+    static Object calculateTripCost(ObjectNode arguments, Cancellation cancellation) {
+        int days = arguments.get("days").asInt();
+        double total = days * arguments.get("hotel_rate").asDouble() + arguments.get("flight_cost").asDouble();
+        return String.format(Locale.ROOT, "Estimated trip cost for %d days: $%.2f", days, total);
+    }
+
     public static void main(String[] args) throws Exception {
-        // 1. Host tools: the descriptor tells the model what the tool is, the handler runs it
-        HostTool getWeather = new HostTool()
-            .withDescriptor(descriptor("get_weather", "Get current weather conditions for a city.", """
-                    {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}"""))
-            .withHandler(ToolHandler.blocking((name, arguments, cancel) ->
-                text("Weather in " + arguments.get("city").asText() + ": 72°F, Clear skies")));
-        HostTool calculateTripCost = new HostTool()
-            .withDescriptor(descriptor("calculate_trip_cost", "Calculate total estimated trip cost.", """
-                    {"type": "object",
-                     "properties": {"days": {"type": "integer"}, "hotel_rate": {"type": "number"}, "flight_cost": {"type": "number"}},
-                     "required": ["days", "hotel_rate", "flight_cost"]}"""))
-            .withHandler(ToolHandler.blocking((name, arguments, cancel) -> {
-                int days = arguments.get("days").asInt();
-                double total = days * arguments.get("hotel_rate").asDouble() + arguments.get("flight_cost").asDouble();
-                return text(String.format(Locale.ROOT, "Estimated trip cost for %d days: $%.2f", days, total));
-            }));
+        var getWeather = new Tool("get_weather", "Get current weather conditions for a city.", "city: string",
+            Example01_Quickstart::getWeather);
+        var calculateTripCost = new Tool("calculate_trip_cost", "Calculate total estimated trip cost.",
+            "days: integer, hotel_rate: number, flight_cost: number", Example01_Quickstart::calculateTripCost);
 
         // 2. A scripted host model: each call to the model returns the next reply
         var model = scripted(
@@ -53,16 +48,14 @@ public final class Example01_Quickstart {
         System.out.println("Tools: get_weather, calculate_trip_cost");
         System.out.println("User: " + prompt);
 
-        // 3. Open the client, run the agent, close the client
-        try (IshClient client = IshClient.open(new ClientOptions())) {
-            AgentRunRequest request = new AgentRunRequest()
-                .withAgentName("travel_concierge")
-                .withSystemPrompt("You are a helpful travel planning assistant.")
-                .withUserPrompt(prompt);
-            AgentHandlers handlers = new AgentHandlers().withTools(List.of(getWeather, calculateTripCost)).withModel(model);
-            var result = client.agentRun(request, handlers, null);
-            System.out.println("Assistant: " + result.getContent());
-            System.out.println("Tool calls: " + result.getToolCallsCount());
-        }
+        // 3. The agent is a value: its tools and model handler are members; run it with the prompt
+        var agent = new Agent()
+            .withName("travel_concierge")
+            .withInstructions("You are a helpful travel planning assistant.")
+            .withTools(List.of(getWeather, calculateTripCost))
+            .withModelHandler(model::answer);
+        AgentRunResponse result = agent.run(prompt);
+        System.out.println("Assistant: " + result.getContent());
+        System.out.println("Tool calls: " + result.getToolCallsCount());
     }
 }

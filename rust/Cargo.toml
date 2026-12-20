@@ -5,6 +5,6 @@ edition = "2021"
 publish = false
 
 [dependencies]
-ish-harness = "0.1.8"
+ish-harness = "0.2.0"
 serde = "1"
 serde_json = "1.0"

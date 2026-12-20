@@ -12,6 +12,6 @@
     "skills": "node 03_skills.mjs"
   },
   "dependencies": {
-    "ish-harness": "0.1.8"
+    "ish-harness": "0.2.0"
   }
 }

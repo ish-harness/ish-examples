@@ -5,47 +5,27 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import io.github.ishharness.ModelHandler;
-import io.github.ishharness.ModelResponse;
-import io.github.ishharness.ToolCall;
-import io.github.ishharness.ToolDescriptor;
+import io.github.ishharness.ModelChunks;
+import io.github.ishharness.types.HostModelRequest;
+import io.github.ishharness.types.ModelResponse;
+import io.github.ishharness.types.ToolCall;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Comparator;
-import java.util.stream.Collectors;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
-/** Small helpers shared by the examples: JSON schemas, a scripted host model and canonical JSON output. */
+/** Small helpers shared by the examples: a scripted host model, JSON values and canonical JSON output. */
 final class Helpers {
     static final ObjectMapper MAPPER = new ObjectMapper();
 
     private Helpers() {}
 
-    /** Parses JSON text, for the JSON-schema members of descriptors. */
-    static JsonNode object(String json) {
-        try {
-            return MAPPER.readTree(json);
-        } catch (Exception e) {
-            throw new IllegalArgumentException(e);
-        }
-    }
-
-    /** A tool descriptor from a name, a description and a JSON-schema text. */
-    static ToolDescriptor descriptor(String name, String description, String schema) {
-        return new ToolDescriptor().withName(name).withDescription(description).withParameters(object(schema));
-    }
-
-    /** Converts a value to a JSON node. */
-    static JsonNode node(Object value) {
+    /** Converts a value to a JSON node (of the node type the caller expects). */
+    static <T extends JsonNode> T node(Object value) {
         return MAPPER.valueToTree(value);
-    }
-
-    /** A tool result that is plain text. */
-    static JsonNode text(String value) {
-        return JsonNodeFactory.instance.textNode(value);
     }
 
     /** One model tool call. */
@@ -64,14 +44,22 @@ final class Helpers {
     }
 
     /** A host model that answers from a fixed list of responses, one per model turn. */
-    static ModelHandler scripted(ModelResponse... responses) {
-        AtomicInteger next = new AtomicInteger();
-        return ModelHandler.blocking((request, chunks, cancel) -> responses[next.getAndIncrement()]);
+    static Script scripted(ModelResponse... responses) {
+        return new Script(responses);
     }
 
-    /** Joins the non-empty parts with a blank line. */
-    static String joinParts(String... parts) {
-        return Arrays.stream(parts).filter(part -> part != null && !part.isEmpty()).collect(Collectors.joining("\n\n"));
+    /** The scripted host model: pass {@code script::answer} as an agent's model handler. */
+    static final class Script {
+        private final ModelResponse[] responses;
+        private final AtomicInteger next = new AtomicInteger();
+
+        private Script(ModelResponse[] responses) {
+            this.responses = responses;
+        }
+
+        ModelResponse answer(HostModelRequest request, ModelChunks chunks) {
+            return responses[next.getAndIncrement()];
+        }
     }
 
     /** Finds the shared python/skills directory by walking up from the working directory. */

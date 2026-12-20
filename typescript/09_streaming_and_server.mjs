@@ -2,25 +2,18 @@
  * Example 09: Real-Time Streaming & Zero-Dependency HTTP/SSE Server.
  *
  * Demonstrates:
- * - In-process real-time token and tool event streaming through an AgentStream
- * - Native HTTP & SSE API server (AgentHttpServer over the Rust HTTP server)
+ * - In-process real-time token and tool event streaming through an AgentStream (Agent.stream)
+ * - Native HTTP & SSE API server (HttpServer over the Rust HTTP server; its routes are Tool values)
  * - Making client requests to GET /health, POST /run, and GET /stream (SSE)
- * - A scripted host model, so it runs offline
+ * - A scripted host model (the agent's model_handler), so it runs offline
  */
-import { IshClient, ModelHandler, ToolHandler } from "ish-harness";
+import { Agent, HttpServer, Tool } from "ish-harness";
 import { canonical, nextReply } from "./helpers.mjs";
 
-// 1. Custom tool (a stream and the HTTP server call blocking handlers)
+// 1. Custom tool (a stream and the HTTP server call blocking functions)
 const getSystemLoad = () => "CPU: 18.4%, Memory: 6.2GB / 32GB, Active Goroutines/Tasks: 42";
 
-const SYSTEM_LOAD_TOOL = {
-  descriptor: {
-    name: "get_system_load",
-    description: "Check current system CPU and memory load.",
-    parameters: { type: "object", properties: {} },
-  },
-  handler: ToolHandler.blocking(getSystemLoad),
-};
+const SYSTEM_LOAD_TOOL = new Tool("get_system_load", "Check current system CPU and memory load.", "", getSystemLoad);
 
 function scriptedModel() {
   const replies = [
@@ -29,34 +22,32 @@ function scriptedModel() {
     { content: "15 * 8 is 120." },
     { content: "Bonjour !" },
   ];
-  return ModelHandler.blocking(() => nextReply(replies));
+  return () => nextReply(replies);
 }
 
-const HANDLERS = { tools: [SYSTEM_LOAD_TOOL], model: scriptedModel() };
+// One agent value serves every run and stream below.
+const AGENT = new Agent({
+  name: "stream_demo_agent",
+  instructions: "You are a real-time system monitoring assistant.",
+  tools: [SYSTEM_LOAD_TOOL],
+  model_handler: scriptedModel(),
+});
 
-function agentRequest(prompt) {
-  return {
-    agent_name: "stream_demo_agent",
-    system_prompt: "You are a real-time system monitoring assistant.",
-    user_prompt: prompt,
-  };
-}
-
-async function demoInProcessStreaming(client) {
+async function demoInProcessStreaming() {
   console.log("PART 1: In-Process Real-Time Event Streaming");
 
   const prompt = "Check current system load and summarize in 2 sentences.";
   console.log(`User: ${prompt}`);
 
   let tokenCount = 0;
-  const stream = await client.agentStreamAsync(agentRequest(prompt), HANDLERS);
+  const stream = await AGENT.streamAsync(prompt);
   try {
     for await (const event of stream) {
       if (event.event_type === "token") {
         console.log(`   Event: token ${event.data}`);
         tokenCount += 1;
       } else if (event.event_type === "tool_start" || event.event_type === "tool_end") {
-        console.log(`   Event: ${event.event_type} ${event.data.name}`);
+        console.log(`   Event: ${event.event_type} ${/** @type {any} */ (event.data).name}`);
       } else if (event.event_type === "done") {
         console.log("   Event: done");
       }
@@ -67,46 +58,46 @@ async function demoInProcessStreaming(client) {
   console.log(`   Streamed ${tokenCount} token chunks.`);
 }
 
-async function demoNativeHttpServer(client) {
-  console.log("PART 2: Native Zero-Dependency HTTP & SSE Server (AgentHttpServer)");
+async function demoNativeHttpServer() {
+  console.log("PART 2: Native Zero-Dependency HTTP & SSE Server (HttpServer)");
 
   const streams = new Map();
 
-  // The server calls these handlers: run answers POST /run, stream/stream_next/stream_close
+  // The server calls these functions: run answers POST /run, stream/stream_next/stream_close
   // feed GET /stream one event at a time.
-  const run = (name, args) => {
-    const result = client.agentRun(agentRequest(args.prompt), HANDLERS);
+  const run = (/** @type {any} */ args) => {
+    const result = AGENT.run(args.prompt);
     return { content: result.content, trace_id: result.trace_id };
   };
 
-  const streamOpen = (name, args) => {
-    const stream = client.agentStream(agentRequest(args.prompt), HANDLERS);
+  const streamOpen = (/** @type {any} */ args) => {
+    const stream = AGENT.stream(args.prompt);
     streams.set(args.request_id, { stream, events: stream[Symbol.iterator]() });
     return null;
   };
 
-  const streamNext = (name, args) => {
+  const streamNext = (/** @type {any} */ args) => {
     const next = streams.get(args.request_id).events.next();
     return { events: next.done ? [] : [next.value], done: next.done };
   };
 
-  const streamClose = (name, args) => {
+  const streamClose = (/** @type {any} */ args) => {
     const { stream } = streams.get(args.request_id);
     streams.delete(args.request_id);
     stream.close();
     return null;
   };
 
-  const server = await client.openHttpServerAsync(
-    { handlers: ["run", "stream"], options: { host: "127.0.0.1", port: 0 } },
-    {
-      run: ToolHandler.blocking(run),
-      stream: ToolHandler.blocking(streamOpen),
-      stream_next: ToolHandler.blocking(streamNext),
-      stream_close: ToolHandler.blocking(streamClose),
-    },
+  const server = new HttpServer(
+    [
+      new Tool("run", "Answers POST /run with one agent run.", "prompt: string", run),
+      new Tool("stream", "Opens the agent stream behind GET /stream.", "request_id: string, prompt: string", streamOpen),
+      new Tool("stream_next", "Returns the next event of an open stream.", "request_id: string", streamNext),
+      new Tool("stream_close", "Closes an open stream.", "request_id: string", streamClose),
+    ],
+    { host: "127.0.0.1", port: 0 },
   );
-  const port = (await server.startAsync({})).port;
+  const port = (await server.startAsync()).port;
   const base = `http://127.0.0.1:${port}`;
 
   try {
@@ -138,20 +129,15 @@ async function demoNativeHttpServer(client) {
     console.log(`   SSE events: ${events.join(", ")}`);
     console.log(`   SSE token data: ${tokenText}`);
   } finally {
-    await server.stopAsync({});
+    await server.stopAsync();
     await server.closeAsync();
   }
 }
 
 async function main() {
   console.log("=== Example 09: Streaming & HTTP/SSE Server ===");
-  const client = await IshClient.openAsync({});
-  try {
-    await demoInProcessStreaming(client);
-    await demoNativeHttpServer(client);
-  } finally {
-    await client.closeAsync();
-  }
+  await demoInProcessStreaming();
+  await demoNativeHttpServer();
 }
 
 main().catch((error) => {

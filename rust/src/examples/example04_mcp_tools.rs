@@ -1,29 +1,20 @@
 //! Example 04: serve and use Model Context Protocol (MCP) tools.
 //!
-//! The example serves two tools with an McpServer over a local HTTP endpoint (Rust validates
-//! every request and builds every response), loads them back with an McpClient, calls one
-//! directly, and then gives the same Rust-described tools to an agent backed by a scripted
+//! The example serves two plain-function tools with an McpServer over a local HTTP endpoint (Rust
+//! validates every request and builds every response), lists them back with an McpClient, calls one
+//! directly, and then gives the same MCP client to an agent (Agent::mcp_clients) backed by a scripted
 //! host model. It runs without an API key.
-use std::collections::BTreeMap;
 use std::error::Error;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use std::thread::JoinHandle;
 
-use ish_harness::{
-    AgentHandlers, AgentRunRequest, ClientOptions, IshClient, McpClient, McpServer,
-    McpServerCreateRequest, McpServerHandleRequest, McpServerRegisterRequest,
-    McpTransportAgentToolsRequest, McpTransportCallToolRequest, McpTransportStartRequest,
-    ToolHandler,
-};
+use ish_harness::errors;
+use ish_harness::types::{McpTransportCallToolRequest, ModelResponse};
+use ish_harness::{Agent, Cancellation, McpClient, McpServer, Tool};
 use serde_json::{json, Value};
 
-use super::helpers::{call, calls, reply, scripted};
-
-/// A tool function: the arguments in, the result text out.
-type ToolFunction = fn(&Value) -> String;
+use super::helpers::{scripted, tool_call, Args};
 
 fn price_of(symbol: &str) -> f64 {
     match symbol {
@@ -44,89 +35,30 @@ fn rate_of(currency: &str) -> f64 {
     }
 }
 
-fn lookup_stock_price(arguments: &Value) -> String {
-    let symbol = arguments["symbol"]
-        .as_str()
-        .unwrap_or("UNKNOWN")
-        .to_uppercase();
-    format!(
+fn text<'a>(arguments: &'a Args, key: &str, default: &'a str) -> &'a str {
+    arguments
+        .get(key)
+        .and_then(Value::as_str)
+        .unwrap_or(default)
+}
+
+fn lookup_stock_price(arguments: Args, _: Cancellation) -> Result<String, errors::Error> {
+    let symbol = text(&arguments, "symbol", "UNKNOWN").to_uppercase();
+    Ok(format!(
         "Ticker {symbol}: Price ${:.2} USD (+1.45% today)",
         price_of(&symbol)
-    )
+    ))
 }
 
-fn calculate_currency_exchange(arguments: &Value) -> String {
-    let amount = arguments["amount"].as_f64().unwrap_or(0.0);
-    let source = arguments["from_currency"]
-        .as_str()
-        .unwrap_or("USD")
-        .to_uppercase();
-    let target = arguments["to_currency"]
-        .as_str()
-        .unwrap_or("EUR")
-        .to_uppercase();
+fn calculate_currency_exchange(arguments: Args, _: Cancellation) -> Result<String, errors::Error> {
+    let amount = arguments
+        .get("amount")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    let source = text(&arguments, "from_currency", "USD").to_uppercase();
+    let target = text(&arguments, "to_currency", "EUR").to_uppercase();
     let converted = amount / rate_of(&source) * rate_of(&target);
-    format!("{amount:.2} {source} = {converted:.2} {target}")
-}
-
-/// Registers both tools and returns the server with the handler for each registered name.
-fn build_server(
-    client: &IshClient,
-) -> Result<(McpServer, BTreeMap<String, ToolHandler>), Box<dyn Error>> {
-    let server = McpServer::create(
-        client,
-        McpServerCreateRequest {
-            server_name: Some("sample-mcp-server".into()),
-            server_version: Some("1.0.0".into()),
-            ..Default::default()
-        },
-    )?;
-    let mut handlers = BTreeMap::new();
-    let tools: [(Value, ToolFunction); 2] = [
-        (
-            json!({
-                "name": "lookup_stock_price",
-                "description": "Fetch the latest stock price and ticker statistics.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {"symbol": {"type": "string", "description": "Stock ticker symbol (e.g. AAPL, GOOG)"}},
-                    "required": ["symbol"],
-                },
-            }),
-            lookup_stock_price,
-        ),
-        (
-            json!({
-                "name": "calculate_currency_exchange",
-                "description": "Convert an amount between two currencies.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "amount": {"type": "number", "description": "Amount to convert"},
-                        "from_currency": {"type": "string", "description": "Base currency code (e.g. USD)"},
-                        "to_currency": {"type": "string", "description": "Target currency code (e.g. EUR)"},
-                    },
-                    "required": ["amount", "from_currency", "to_currency"],
-                },
-            }),
-            calculate_currency_exchange,
-        ),
-    ];
-    for (descriptor, function) in tools {
-        let registered = server.register(McpServerRegisterRequest {
-            kind: Some("tool".into()),
-            descriptor: Some(descriptor),
-            has_handler: Some(true),
-            ..Default::default()
-        })?;
-        handlers.insert(
-            registered.handler.unwrap_or_default(),
-            ToolHandler::blocking(move |_name, arguments, _cancel| {
-                Ok(Value::String(function(&arguments)))
-            }),
-        );
-    }
-    Ok((server, handlers))
+    Ok(format!("{amount:.2} {source} = {converted:.2} {target}"))
 }
 
 /// Reads one HTTP request and returns its body.
@@ -164,21 +96,11 @@ fn read_body(stream: &mut TcpStream) -> std::io::Result<Vec<u8>> {
 fn serve(
     mut stream: TcpStream,
     server: &McpServer,
-    handlers: &BTreeMap<String, ToolHandler>,
+    tools: [&Tool; 2],
 ) -> Result<(), Box<dyn Error>> {
     let body = read_body(&mut stream)?;
     let request: Value = serde_json::from_slice(&body)?;
-    let response = server
-        .handle(
-            McpServerHandleRequest {
-                request: Some(request),
-                ..Default::default()
-            },
-            handlers.clone(),
-            None,
-        )?
-        .response;
-    match response {
+    match server.handle(request, tools)? {
         None => stream.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")?,
         Some(response) => {
             let payload = serde_json::to_vec(&response)?;
@@ -193,103 +115,79 @@ fn serve(
     Ok(())
 }
 
-struct HttpEndpoint {
-    port: u16,
-    stop: Arc<AtomicBool>,
-    thread: JoinHandle<()>,
-}
-
-fn start_http(
-    server: &McpServer,
-    handlers: BTreeMap<String, ToolHandler>,
-) -> std::io::Result<HttpEndpoint> {
-    let listener = TcpListener::bind("127.0.0.1:0")?;
-    let port = listener.local_addr()?.port();
-    let stop = Arc::new(AtomicBool::new(false));
-    let (flag, server) = (stop.clone(), server.clone());
-    let thread = std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            if flag.load(Ordering::SeqCst) {
-                break;
-            }
-            if let Ok(stream) = stream {
-                let _ = serve(stream, &server, &handlers);
-            }
+/// The client side: list the served tools, call one directly, then let an agent use them.
+fn use_tools(port: u16) -> Result<(), Box<dyn Error>> {
+    let remote = McpClient::new().url(format!("http://127.0.0.1:{port}/mcp"));
+    let outcome = (|| -> Result<(), Box<dyn Error>> {
+        println!("Remote MCP tools:");
+        for item in remote.tools()? {
+            println!(
+                "- {}: {}",
+                item["name"].as_str().unwrap_or_default(),
+                item["description"].as_str().unwrap_or_default()
+            );
         }
-    });
-    Ok(HttpEndpoint { port, stop, thread })
-}
 
-impl HttpEndpoint {
-    fn shutdown(self) {
-        self.stop.store(true, Ordering::SeqCst);
-        let _ = TcpStream::connect(("127.0.0.1", self.port));
-        let _ = self.thread.join();
-    }
+        let direct = remote.call_tool_with(
+            "lookup_stock_price",
+            McpTransportCallToolRequest::new().arguments(json!({"symbol": "AAPL"})),
+        )?;
+        println!("Direct MCP call: {direct}");
+
+        let agent = Agent::new()
+            .name("stock_helper")
+            .instructions("Use the supplied market tools to answer the user.")
+            .mcp_clients([&remote])
+            .model_handler(scripted([
+                tool_call("call_1", "lookup_stock_price", json!({"symbol": "GOOG"})),
+                ModelResponse::new().content("The MCP tool returned the GOOG quote."),
+            ]));
+        let result = agent.run("Look up GOOG.")?;
+        println!("Agent response: {}", result.content);
+        Ok(())
+    })();
+    remote.close()?;
+    outcome
 }
 
 pub fn run() -> Result<(), Box<dyn Error>> {
     println!("=== Example 04: Model Context Protocol (MCP) ===");
-    let client = IshClient::open(ClientOptions::default())?;
-    let (server, server_handlers) = build_server(&client)?;
-    let http = start_http(&server, server_handlers)?;
-    let mut mcp: Option<McpClient> = None;
-    let outcome = (|| -> Result<(), Box<dyn Error>> {
-        let remote = McpClient::create(
-            &client,
-            McpTransportStartRequest {
-                url: Some(format!("http://127.0.0.1:{}/mcp", http.port)),
-                ..Default::default()
-            },
-        )?;
-        let remote = mcp.insert(remote);
-        let tools = remote
-            .agent_tools(McpTransportAgentToolsRequest::default(), None)?
-            .tools
-            .unwrap_or_default();
-        println!("Remote MCP tools:");
-        for item in &tools {
-            println!(
-                "- {}: {}",
-                item.name.as_deref().unwrap_or_default(),
-                item.description.as_deref().unwrap_or_default()
-            );
-        }
+    let server = McpServer::new()
+        .server_name("sample-mcp-server")
+        .server_version("1.0.0");
+    let stock_price = Tool::new(
+        "lookup_stock_price",
+        "Fetch the latest stock price and ticker statistics.",
+        "symbol: string",
+        lookup_stock_price,
+    );
+    let exchange = Tool::new(
+        "calculate_currency_exchange",
+        "Convert an amount between two currencies.",
+        "amount: number, from_currency: string, to_currency: string",
+        calculate_currency_exchange,
+    );
 
-        let direct = remote.call_tool(McpTransportCallToolRequest {
-            name: Some("lookup_stock_price".into()),
-            arguments: Some(json!({"symbol": "AAPL"})),
-            ..Default::default()
-        })?;
-        println!("Direct MCP call: {}", direct.text.unwrap_or_default());
-
-        let request = AgentRunRequest {
-            agent_name: Some("stock_helper".into()),
-            system_prompt: Some("Use the supplied market tools to answer the user.".into()),
-            user_prompt: Some("Look up GOOG.".into()),
-            tools: Some(tools),
-            ..Default::default()
-        };
-        let handlers = AgentHandlers {
-            model: Some(scripted(vec![
-                calls(vec![call(
-                    "call_1",
-                    "lookup_stock_price",
-                    json!({"symbol": "GOOG"}),
-                )]),
-                reply("The MCP tool returned the GOOG quote."),
-            ])),
-            ..Default::default()
-        };
-        let result = client.agent_run(request, handlers, None)?;
-        println!("Agent response: {}", result.content.unwrap_or_default());
-        Ok(())
-    })();
-    if let Some(remote) = mcp {
-        remote.close()?;
-    }
-    http.shutdown();
+    // A local HTTP endpoint: each request body goes to McpServer.handle with the two tools.
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    let stop = AtomicBool::new(false);
+    let outcome = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for stream in listener.incoming() {
+                if stop.load(Ordering::SeqCst) {
+                    break;
+                }
+                if let Ok(stream) = stream {
+                    let _ = serve(stream, &server, [&stock_price, &exchange]);
+                }
+            }
+        });
+        let outcome = use_tools(port);
+        stop.store(true, Ordering::SeqCst);
+        let _ = TcpStream::connect(("127.0.0.1", port));
+        outcome
+    });
     server.close()?;
-    client.close()?;
     outcome
 }

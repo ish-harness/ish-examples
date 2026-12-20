@@ -1,140 +1,95 @@
 """Example 10: Rust guardrails, metrics, and lifecycle callbacks.
 
-Guardrail policy and metric aggregation run in Rust. The lifecycle handler is a host
-callback invoked by the Rust runner for application-specific logging, and
-lifecycle_observers attaches the Rust-backed MetricsInterceptor so Rust
-records the metrics itself.
+Guardrail policy (the Agent guardrails member) and metric aggregation run in Rust. The on_lifecycle
+member is a plain host function invoked by the Rust runner for application-specific logging, and
+lifecycle_observers attaches the observer of the Rust-backed Metrics object so Rust records the
+metrics itself. A refused run raises errors.GuardrailViolationError.
 """
 
 import asyncio
 import json
 
-from ish import (
-    AgentHandlers,
-    AgentRunRequest,
-    GuardrailSet,
-    GuardrailRules,
-    GuardrailRules,
-    ClientOptions,
-    GuardrailViolationError,
-    HostTool,
-    IshClient,
-    LifecycleHandler,
-    MetricsCreateRequest,
-    MetricsInterceptor,
-    MetricsObserverRequest,
-    MetricsSnapshotRequest,
-    ModelHandler,
-    ModelResponse,
-    ToolCall,
-    ToolDescriptor,
-    ToolHandler,
-)
+from ish import Agent, AsyncTool, Metrics, errors
 
 
-async def search_knowledge(name, arguments, cancellation):
+async def search_knowledge(arguments, cancellation):
     return f"Knowledge on {arguments['topic']}: quantum computing uses qubits."
 
 
-async def read_vault(name, arguments, cancellation):
+async def read_vault(arguments, cancellation):
     return f"Vault entry {arguments['entry']}: restricted launch codes."
 
 
-SEARCH_KNOWLEDGE = HostTool(
-    descriptor=ToolDescriptor(
-        name="search_knowledge",
-        description="Find a short factual answer.",
-        parameters={"type": "object", "properties": {"topic": {"type": "string"}}, "required": ["topic"]},
-    ),
-    handler=ToolHandler.asynchronous(search_knowledge),
-)
-READ_VAULT = HostTool(
-    descriptor=ToolDescriptor(
-        name="read_vault",
-        description="Read an entry from the vault.",
-        parameters={"type": "object", "properties": {"entry": {"type": "string"}}, "required": ["entry"]},
-    ),
-    handler=ToolHandler.asynchronous(read_vault),
-)
+SEARCH_KNOWLEDGE = AsyncTool("search_knowledge", "Find a short factual answer.", "topic: string", search_knowledge)
+READ_VAULT = AsyncTool("read_vault", "Read an entry from the vault.", "entry: string", read_vault)
 
 
-def scripted(*responses: ModelResponse) -> ModelHandler:
+def scripted(*responses):
     replies = iter(responses)
 
-    async def reply(request, chunks, cancellation):
+    async def reply(request, chunks):
         return next(replies)
 
-    return ModelHandler.asynchronous(reply)
+    return reply
 
 
 async def main() -> None:
     print("=== Example 10: Guardrails, Metrics & Lifecycle Callbacks ===")
-    client = await IshClient.open_async(ClientOptions())
-    metrics = await MetricsInterceptor.create_async(client, MetricsCreateRequest())
+    metrics = Metrics()
     events = []
 
-    async def observe(request, cancellation):
+    def observe(request):
         events.append(request.event)
 
-    observer = (await metrics.observer_async(MetricsObserverRequest())).observer
-    assert observer is not None
-    request = AgentRunRequest(
-        agent_name="secure_assistant",
-        system_prompt="Answer briefly using the supplied knowledge tool.",
-        user_prompt="Explain quantum computing.",
-        lifecycle_observers=[observer],
-        guardrails=GuardrailSet(
-            tool_input=[GuardrailRules(blocked_keywords=["secret_key", "social security"])],
-            tool_output=[GuardrailRules(blocked_keywords=["restricted"])],
-        ),
-    )
-    handlers = AgentHandlers(
+    agent = Agent(
+        name="secure_assistant",
+        instructions="Answer briefly using the supplied knowledge tool.",
         tools=[SEARCH_KNOWLEDGE],
-        lifecycle=LifecycleHandler.asynchronous(observe),
-        model=scripted(
-            ModelResponse(tool_calls=[ToolCall(id="call_1", name="search_knowledge", arguments={"topic": "quantum computing"})]),
-            ModelResponse(content="Quantum computing uses qubits."),
+        lifecycle_observers=[metrics.observer()],
+        guardrails={
+            "tool_input": [{"blocked_keywords": ["secret_key", "social security"]}],
+            "tool_output": [{"blocked_keywords": ["restricted"]}],
+        },
+        on_lifecycle=observe,
+        async_model_handler=scripted(
+            {"tool_calls": [{"id": "call_1", "name": "search_knowledge", "arguments": {"topic": "quantum computing"}}]},
+            {"content": "Quantum computing uses qubits."},
         ),
     )
-    result = await client.agent_run_async(request, handlers)
+    result = await agent.run_async("Explain quantum computing.")
     print("1. Run with guardrails, a lifecycle callback and the Rust metrics observer")
     print(f"   Assistant: {result.content}")
     print(f"   Lifecycle events: {', '.join(events)}")
-    snapshot = await metrics.snapshot_async(MetricsSnapshotRequest())
+    snapshot = metrics.snapshot()
     print(f"   Rust metrics: {json.dumps({'calls': snapshot.calls, 'errors': snapshot.errors}, sort_keys=True, separators=(',', ':'))}")
 
-    blocked_input = AgentRunRequest(
-        agent_name="guardrail_input_check",
-        user_prompt="Search for the supplied topic.",
-        guardrails=GuardrailSet(
-            tool_input=[GuardrailRules(blocked_keywords=["secret_key"])]),
+    blocked_input = Agent(
+        name="guardrail_input_check",
+        tools=[SEARCH_KNOWLEDGE],
+        guardrails={"tool_input": [{"blocked_keywords": ["secret_key"]}]},
+        async_model_handler=scripted(
+            {"tool_calls": [{"id": "call_2", "name": "search_knowledge", "arguments": {"topic": "secret_key"}}]}),
     )
     try:
-        await client.agent_run_async(blocked_input, AgentHandlers(
-            tools=[SEARCH_KNOWLEDGE],
-            model=scripted(ModelResponse(tool_calls=[ToolCall(id="call_2", name="search_knowledge", arguments={"topic": "secret_key"})])),
-        ))
+        await blocked_input.run_async("Search for the supplied topic.")
         print("2. NOT BLOCKED")
-    except GuardrailViolationError as error:
+    except errors.GuardrailViolationError as error:
         print(f"2. Rust guardrail rejected the tool input: {error}")
 
-    blocked_output = AgentRunRequest(
-        agent_name="guardrail_output_check",
-        user_prompt="Read the vault entry.",
-        guardrails=GuardrailSet(
-            tool_output=[GuardrailRules(blocked_keywords=["restricted"])]),
+    blocked_output = Agent(
+        name="guardrail_output_check",
+        tools=[READ_VAULT],
+        guardrails={"tool_output": [{"blocked_keywords": ["restricted"]}]},
+        async_model_handler=scripted(
+            {"tool_calls": [{"id": "call_3", "name": "read_vault", "arguments": {"entry": "alpha"}}]}),
     )
     try:
-        await client.agent_run_async(blocked_output, AgentHandlers(
-            tools=[READ_VAULT],
-            model=scripted(ModelResponse(tool_calls=[ToolCall(id="call_3", name="read_vault", arguments={"entry": "alpha"})])),
-        ))
+        await blocked_output.run_async("Read the vault entry.")
         print("3. NOT BLOCKED")
-    except GuardrailViolationError as error:
+    except errors.GuardrailViolationError as error:
         print(f"3. Rust guardrail rejected the tool output: {error}")
 
-    await metrics.close_async()
-    await client.close_async()
+    metrics.close()
 
 
 if __name__ == "__main__":
