@@ -1,81 +1,60 @@
 //! Example 09: Real-Time Streaming & Zero-Dependency HTTP/SSE Server.
 //!
 //! Demonstrates:
-//! - In-process real-time token and tool event streaming through an AgentStream
-//! - Native HTTP & SSE API server (AgentHttpServer over the Rust HTTP server)
+//! - In-process real-time token and tool event streaming through an AgentStream (Agent::stream)
+//! - Native HTTP & SSE API server (HttpServer over the Rust HTTP server, its handlers given as Tools)
 //! - Making client requests to GET /health, POST /run, and GET /stream (SSE)
 //! - A scripted host model, so it runs offline
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::error::Error;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::sync::{Arc, Mutex};
 
-use ish_harness::{
-    AgentHandlers, AgentRunRequest, AgentStream, ClientOptions, HttpServerOpenRequest,
-    HttpServerOptions, HttpServerStartRequest, HttpServerStopRequest, IshClient, ServerHandler,
-    ToolHandler,
-};
+use ish_harness::errors;
+use ish_harness::types::ModelResponse;
+use ish_harness::{Agent, AgentStream, Cancellation, HttpServer, Tool};
 use serde_json::{json, Value};
 
-use super::helpers::{call, calls, canonical, host_tool, reply, scripted};
+use super::helpers::{canonical, scripted, tool_call, Args};
 
-// 1. Custom tool (a stream and the HTTP server call blocking handlers)
-fn handlers() -> AgentHandlers {
-    AgentHandlers {
-        tools: vec![host_tool(
-            "get_system_load",
-            "Check current system CPU and memory load.",
-            json!({"type": "object", "properties": {}}),
-            |_| "CPU: 18.4%, Memory: 6.2GB / 32GB, Active Goroutines/Tasks: 42".into(),
-        )],
-        model: Some(scripted(vec![
-            calls(vec![call("call_1", "get_system_load", json!({}))]),
-            reply("CPU load is 18.4% and memory use is 6.2GB of 32GB."),
-            reply("15 * 8 is 120."),
-            reply("Bonjour !"),
-        ])),
-        ..Default::default()
-    }
+// 1. Custom tool (a stream and the HTTP server call blocking functions)
+fn get_system_load(_: Args, _: Cancellation) -> Result<&'static str, errors::Error> {
+    Ok("CPU: 18.4%, Memory: 6.2GB / 32GB, Active Goroutines/Tasks: 42")
 }
 
-fn agent_request(prompt: &str) -> AgentRunRequest {
-    AgentRunRequest {
-        agent_name: Some("stream_demo_agent".into()),
-        system_prompt: Some("You are a real-time system monitoring assistant.".into()),
-        user_prompt: Some(prompt.into()),
-        ..Default::default()
-    }
+/// The one agent of the example; its scripted model answers the stream, POST /run and GET /stream in turn.
+fn agent(system_load: &Tool) -> Agent {
+    Agent::new()
+        .name("stream_demo_agent")
+        .instructions("You are a real-time system monitoring assistant.")
+        .tools([system_load])
+        .model_handler(scripted([
+            tool_call("call_1", "get_system_load", json!({})),
+            ModelResponse::new().content("CPU load is 18.4% and memory use is 6.2GB of 32GB."),
+            ModelResponse::new().content("15 * 8 is 120."),
+            ModelResponse::new().content("Bonjour !"),
+        ]))
 }
 
-fn demo_in_process_streaming(
-    client: &IshClient,
-    handlers: &AgentHandlers,
-) -> Result<(), Box<dyn Error>> {
+fn demo_in_process_streaming(agent: &Agent) -> Result<(), Box<dyn Error>> {
     println!("PART 1: In-Process Real-Time Event Streaming");
 
     let prompt = "Check current system load and summarize in 2 sentences.";
     println!("User: {prompt}");
 
     let mut token_count = 0;
-    let stream = client.agent_stream(agent_request(prompt), handlers.clone(), None)?;
+    let stream = agent.stream(prompt)?;
     while let Some(event) = stream.next()? {
-        match event.event_type.as_deref().unwrap_or("") {
+        match event.event_type.as_str() {
             "token" => {
-                println!(
-                    "   Event: token {}",
-                    event.data.as_ref().and_then(Value::as_str).unwrap_or("")
-                );
+                println!("   Event: token {}", event.data.as_str().unwrap_or(""));
                 token_count += 1;
             }
             kind @ ("tool_start" | "tool_end") => {
                 println!(
                     "   Event: {kind} {}",
-                    event
-                        .data
-                        .as_ref()
-                        .and_then(|data| data["name"].as_str())
-                        .unwrap_or("")
+                    event.data["name"].as_str().unwrap_or("")
                 );
             }
             "done" => println!("   Event: done"),
@@ -151,89 +130,90 @@ fn http(
     Ok((status, headers, body))
 }
 
-fn demo_native_http_server(
-    client: &IshClient,
-    handlers: &AgentHandlers,
-) -> Result<(), Box<dyn Error>> {
-    println!("PART 2: Native Zero-Dependency HTTP & SSE Server (AgentHttpServer)");
+fn demo_native_http_server(agent: Arc<Agent>) -> Result<(), Box<dyn Error>> {
+    println!("PART 2: Native Zero-Dependency HTTP & SSE Server (HttpServer)");
 
     let streams: Arc<Mutex<HashMap<String, AgentStream>>> = Arc::default();
-    let request_id = |arguments: &Value| arguments["request_id"].as_str().unwrap_or("").to_string();
+    let request_id = |arguments: &Args| {
+        arguments
+            .get("request_id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    let prompt_of = |arguments: &Args| {
+        arguments
+            .get("prompt")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
 
-    // The server calls these handlers: run answers POST /run, stream/stream_next/stream_close
+    // The server calls these tools by name: run answers POST /run, stream/stream_next/stream_close
     // feed GET /stream one event at a time.
     let run = {
-        let (client, handlers) = (client.clone(), handlers.clone());
-        ToolHandler::blocking(move |_name, arguments, _cancel| {
-            let result = client.agent_run(
-                agent_request(arguments["prompt"].as_str().unwrap_or("")),
-                handlers.clone(),
-                None,
-            )?;
-            Ok(json!({"content": result.content, "trace_id": result.trace_id}))
-        })
+        let agent = Arc::clone(&agent);
+        Tool::new(
+            "run",
+            "Run the agent on a prompt.",
+            "prompt: string",
+            move |arguments: Args, _: Cancellation| {
+                let result = agent.run(prompt_of(&arguments))?;
+                Ok(json!({"content": result.content, "trace_id": result.trace_id}))
+            },
+        )
     };
     let stream_open = {
-        let (client, handlers, streams) = (client.clone(), handlers.clone(), streams.clone());
-        ToolHandler::blocking(move |_name, arguments, _cancel| {
-            let stream = client.agent_stream(
-                agent_request(arguments["prompt"].as_str().unwrap_or("")),
-                handlers.clone(),
-                None,
-            )?;
-            streams
-                .lock()
-                .unwrap()
-                .insert(request_id(&arguments), stream);
-            Ok(Value::Null)
-        })
+        let (agent, streams) = (Arc::clone(&agent), Arc::clone(&streams));
+        Tool::new(
+            "stream",
+            "Start streaming the agent on a prompt.",
+            "prompt: string, request_id: string",
+            move |arguments: Args, _: Cancellation| {
+                let stream = agent.stream(prompt_of(&arguments))?;
+                streams
+                    .lock()
+                    .unwrap()
+                    .insert(request_id(&arguments), stream);
+                Ok(Value::Null)
+            },
+        )
     };
     let stream_next = {
-        let streams = streams.clone();
-        ToolHandler::blocking(move |_name, arguments, _cancel| {
-            let stream = streams
-                .lock()
-                .unwrap()
-                .get(&request_id(&arguments))
-                .cloned();
-            let event = match stream {
-                Some(stream) => stream.next()?,
-                None => None,
-            };
-            Ok(json!({"events": event.iter().collect::<Vec<_>>(), "done": event.is_none()}))
-        })
+        let streams = Arc::clone(&streams);
+        Tool::new(
+            "stream_next",
+            "The next event of a stream.",
+            "request_id: string",
+            move |arguments: Args, _: Cancellation| {
+                let event = match streams.lock().unwrap().get(&request_id(&arguments)) {
+                    Some(stream) => stream.next()?,
+                    None => None,
+                };
+                Ok(json!({"events": event.iter().collect::<Vec<_>>(), "done": event.is_none()}))
+            },
+        )
     };
     let stream_close = {
-        let streams = streams.clone();
-        ToolHandler::blocking(move |_name, arguments, _cancel| {
-            let stream = streams.lock().unwrap().remove(&request_id(&arguments));
-            if let Some(stream) = stream {
-                stream.close()?;
-            }
-            Ok(Value::Null)
-        })
+        let streams = Arc::clone(&streams);
+        Tool::new(
+            "stream_close",
+            "Close a stream.",
+            "request_id: string",
+            move |arguments: Args, _: Cancellation| {
+                let stream = streams.lock().unwrap().remove(&request_id(&arguments));
+                if let Some(stream) = stream {
+                    stream.close()?;
+                }
+                Ok(Value::Null)
+            },
+        )
     };
 
-    let server = client.open_http_server(
-        HttpServerOpenRequest {
-            handlers: Some(vec![ServerHandler::RUN, ServerHandler::STREAM]),
-            options: Some(HttpServerOptions {
-                host: Some("127.0.0.1".into()),
-                port: Some(0),
-                ..Default::default()
-            }),
-        },
-        BTreeMap::from([
-            ("run".to_string(), run),
-            ("stream".to_string(), stream_open),
-            ("stream_next".to_string(), stream_next),
-            ("stream_close".to_string(), stream_close),
-        ]),
-    )?;
-    let port = server
-        .start(HttpServerStartRequest::default())?
-        .port
-        .unwrap_or_default() as u16;
+    let server = HttpServer::new([&run, &stream_open, &stream_next, &stream_close])
+        .host("127.0.0.1")
+        .port(0);
+    let port = server.start()?.port.unwrap_or_default() as u16;
 
     let outcome = (|| -> Result<(), Box<dyn Error>> {
         // 1. Health check
@@ -286,17 +266,20 @@ fn demo_native_http_server(
         println!("   SSE token data: {token_text}");
         Ok(())
     })();
-    server.stop(HttpServerStopRequest::default())?;
+    server.stop()?;
     server.close()?;
     outcome
 }
 
 pub fn run() -> Result<(), Box<dyn Error>> {
     println!("=== Example 09: Streaming & HTTP/SSE Server ===");
-    let client = IshClient::open(ClientOptions::default())?;
-    let handlers = handlers();
-    let outcome = demo_in_process_streaming(&client, &handlers)
-        .and_then(|_| demo_native_http_server(&client, &handlers));
-    client.close()?;
-    outcome
+    let system_load = Tool::new(
+        "get_system_load",
+        "Check current system CPU and memory load.",
+        "",
+        get_system_load,
+    );
+    let agent = Arc::new(agent(&system_load));
+    demo_in_process_streaming(&agent)?;
+    demo_native_http_server(agent)
 }

@@ -5,25 +5,23 @@ using static Ish.Examples.Helpers;
 
 namespace Ish.Examples;
 
+/// <summary>
+/// Example 01: Quickstart. An <see cref="Agent"/> value with two tools built from plain functions and short parameter lists,
+/// answered offline by a scripted host model (the agent's model handler). There is no client to open or close.
+/// </summary>
 public static class Example01_Quickstart
 {
     public static async Task RunAsync()
     {
-        // 1. Host tools: the descriptor tells the model what the tool is, the handler runs it
-        var getWeather = MakeTool("get_weather", "Get current weather conditions for a city.",
-            new { type = "object", properties = new { city = new { type = "string" } }, required = new[] { "city" } },
-            args => $"Weather in {args.GetProperty("city").GetString()}: 72°F, Clear skies");
-        var calculateTripCost = MakeTool("calculate_trip_cost", "Calculate total estimated trip cost.",
-            new
+        // 1. Tools: a name, a description, the parameters and the function that runs it
+        var getWeather = new Tool("get_weather", "Get current weather conditions for a city.", "city: string",
+            (args, _) => $"Weather in {(string?)args["city"]}: 72°F, Clear skies");
+        var calculateTripCost = new Tool("calculate_trip_cost", "Calculate total estimated trip cost.",
+            "days: integer, hotel_rate: number, flight_cost: number",
+            (args, _) =>
             {
-                type = "object",
-                properties = new { days = new { type = "integer" }, hotel_rate = new { type = "number" }, flight_cost = new { type = "number" } },
-                required = new[] { "days", "hotel_rate", "flight_cost" },
-            },
-            args =>
-            {
-                var days = args.GetProperty("days").GetInt32();
-                var total = days * args.GetProperty("hotel_rate").GetDouble() + args.GetProperty("flight_cost").GetDouble();
+                var days = (int)args["days"]!;
+                var total = days * (double)args["hotel_rate"]! + (double)args["flight_cost"]!;
                 return $"Estimated trip cost for {days} days: ${total:F2}";
             });
 
@@ -39,15 +37,15 @@ public static class Example01_Quickstart
         Console.WriteLine("Tools: get_weather, calculate_trip_cost");
         Console.WriteLine($"User: {prompt}");
 
-        // 3. Open the client, run the agent, close the client
-        using var client = await IshClient.OpenAsync(new ClientOptions());
-        var request = new AgentRunRequest
+        // 3. The agent is a value: its members define it, and each run sends them with the prompt
+        var agent = new Agent
         {
-            AgentName = "travel_concierge",
-            SystemPrompt = "You are a helpful travel planning assistant.",
-            UserPrompt = prompt,
+            Name = "travel_concierge",
+            Instructions = "You are a helpful travel planning assistant.",
+            Tools = [getWeather, calculateTripCost],
+            ModelHandler = (_, _) => model(),
         };
-        var result = await client.AgentRunAsync(request, new AgentHandlers { Tools = [getWeather, calculateTripCost], Model = model });
+        var result = await agent.RunAsync(prompt);
         Console.WriteLine($"Assistant: {result.Content}");
         Console.WriteLine($"Tool calls: {result.ToolCallsCount}");
     }

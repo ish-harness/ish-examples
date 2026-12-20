@@ -1,3 +1,5 @@
+// Example 03: progressive skills. Skills discovers agentskills.io skills on disk and discloses them level by level, and
+// an agent composes the activated skill with a plain-function tool, a subagent and a Memory.
 package main
 
 import (
@@ -5,9 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"strings"
 
 	"github.com/ish-harness/ish-harness/sdks/go/ish"
+	"github.com/ish-harness/ish-harness/sdks/go/ish/types"
 )
 
 // preview returns the first n characters of text.
@@ -24,31 +26,18 @@ func jsonList(items []string) string {
 	return string(raw)
 }
 
-func run03Skills() error {
+func run03Skills() {
 	fmt.Println("=== Example 03: Progressive Skills ===")
-	client, err := ish.NewIshClient(ish.ClientOptions{})
-	if err != nil {
-		return err
-	}
-	defer client.Close()
 
 	// 1. Discover skills adhering to agentskills.io from disk
 	skillsDir := resolveSkillsDir()
 	if skillsDir == "" {
-		return errors.New("python/skills directory not found")
+		panic(errors.New("python/skills directory not found"))
 	}
-	registry, err := ish.SkillCatalog{}.Create(client, ish.SkillsCreateRequest{})
-	if err != nil {
-		return err
-	}
+	registry := &ish.Skills{}
 	defer registry.Close()
-	if _, err := registry.AddSearchPath(ish.SkillsAddSearchPathRequest{Path: &skillsDir}); err != nil {
-		return err
-	}
-	listed, err := registry.List(ish.SkillsListRequest{})
-	if err != nil {
-		return err
-	}
+	must(registry.AddSearchPath(skillsDir))
+	listed := must(registry.List())
 	fmt.Printf("1. Discovered %d skills:\n", len(listed.Skills))
 	for _, entry := range listed.Skills {
 		fmt.Printf("   - %s: %s\n", entry[0], entry[1])
@@ -56,91 +45,44 @@ func run03Skills() error {
 
 	// 2. Level 1 Progressive Disclosure: Render system prompt catalog
 	fmt.Println("2. Level 1 catalog prompt:")
-	catalog, err := registry.GetCatalogPrompt(ish.SkillsPromptRequest{})
-	if err != nil {
-		return err
-	}
-	fmt.Println(val(catalog.Prompt))
+	fmt.Println(must(registry.PromptText()))
 
 	// 3. Level 2 Progressive Disclosure: On-demand instruction inspection
 	reviewDir := filepath.Join(skillsDir, "code-review")
-	review, err := registry.Get(ish.SkillsGetRequest{Name: ptr("code-review")})
-	if err != nil {
-		return err
-	}
+	review := must(registry.Get("code-review"))
 	fmt.Println("3. Level 2 instructions preview for code-review:")
-	fmt.Println(preview(val(review.Content), 160))
+	fmt.Println(preview(*review.Content, 160))
 
 	// 4. Level 3 Progressive Disclosure: References & Script Resources
-	refs, err := registry.ListFiles(ish.SkillsListFilesRequest{SkillDir: &reviewDir, Subdir: ptr("references")})
-	if err != nil {
-		return err
-	}
-	fmt.Printf("4. Level 3 references for code-review: %s\n", jsonList(refs.Files))
-	checklist, err := registry.ReadReference(ish.SkillsReadReferenceRequest{SkillDir: &reviewDir, SkillName: ptr("code-review"), RelativePath: &refs.Files[0]})
-	if err != nil {
-		return err
-	}
-	fmt.Printf("   %s preview:\n%s\n", refs.Files[0], preview(val(checklist.Content), 180))
-	scripts, err := registry.ListFiles(ish.SkillsListFilesRequest{SkillDir: ptr(filepath.Join(skillsDir, "data-analyst")), Subdir: ptr("scripts")})
-	if err != nil {
-		return err
-	}
-	fmt.Printf("   Level 3 scripts for data-analyst: %s\n", jsonList(scripts.Files))
+	refs := must(registry.FilesWith(reviewDir, types.SkillsListFilesRequest{Subdir: new("references")}))
+	fmt.Printf("4. Level 3 references for code-review: %s\n", jsonList(refs))
+	checklist := must(registry.ReadReference(reviewDir, "code-review", refs[0]))
+	fmt.Printf("   %s preview:\n%s\n", refs[0], preview(checklist, 180))
+	scripts := must(registry.FilesWith(filepath.Join(skillsDir, "data-analyst"), types.SkillsListFilesRequest{Subdir: new("scripts")}))
+	fmt.Printf("   Level 3 scripts for data-analyst: %s\n", jsonList(scripts))
 
-	// 5. Compose the loaded skill with a host tool, a host subagent and scoped memory
-	staticAnalysis := hostTool("run_static_analysis", "Run AST analysis on source code.",
-		map[string]any{"type": "object", "properties": map[string]any{"file_path": map[string]any{"type": "string"}}, "required": []string{"file_path"}},
-		func(args map[string]any) (any, error) {
+	// 5. Compose the loaded skill with a tool, a subagent and a Memory: Rust adds the memory's prompt block and tools
+	staticAnalysis := ish.Tool{Name: "run_static_analysis", Description: "Run AST analysis on source code.", Parameters: "file_path: string",
+		Function: func(args map[string]any, _ *ish.Cancellation) (any, error) {
 			return fmt.Sprintf("Static analysis for %v: 0 warnings, syntax valid.", args["file_path"]), nil
-		})
-	secHandler := ish.ToolHandler{}.Blocking(func(_ string, _ any, _ *ish.Cancellation) (any, error) {
-		return "Security audit pass: No injection or buffer vulnerabilities detected.", nil
-	})
-	secAnalyst := ish.HostSubagent{
-		Descriptor: &ish.HostSubagentDescriptor{Name: ptr("security_analyst"), Description: ptr("Autonomous subagent for deep security analysis.")},
-		Handler:    &secHandler,
-	}
+		}}
+	secAnalyst := ish.Subagent{Name: "security_analyst", Description: "Autonomous subagent for deep security analysis.",
+		Function: func(map[string]any, *ish.Cancellation) (any, error) {
+			return "Security audit pass: No injection or buffer vulnerabilities detected.", nil
+		}}
 
-	// MemoryStore is a Rust-backed handle: its prompt block and tool descriptors go into the request.
-	memory, err := ish.MemoryStore{}.Create(client, ish.MemoryCreateRequest{})
-	if err != nil {
-		return err
-	}
+	memory := &ish.Memory{}
 	defer memory.Close()
-	if err := memory.Store(ish.MemoryStoreRequest{Key: ptr("review_policy"), Content: ptr("All pull requests must verify security invariants.")}); err != nil {
-		return err
-	}
-	activeReview, err := registry.Activate(ish.SkillsActivateRequest{Name: ptr("code-review")})
-	if err != nil {
-		return err
-	}
-	memoryPrompt, err := memory.GetSystemPromptBlock(ish.MemoryPromptRequest{})
-	if err != nil {
-		return err
-	}
-	var parts []string
-	for _, part := range []string{val(activeReview.Content), val(memoryPrompt.PromptBlock)} {
-		if part != "" {
-			parts = append(parts, part)
-		}
-	}
-	memoryTools, err := memory.AgentTools(ish.MemoryAgentToolsRequest{})
-	if err != nil {
-		return err
-	}
-	tools := memoryTools.Tools
+	check(memory.Store("review_policy", "All pull requests must verify security invariants."))
+	activeReview := must(registry.Activate("code-review"))
 
-	request := ish.AgentRunRequest{
-		AgentName:    ptr("lead_reviewer"),
-		SystemPrompt: ptr(strings.Join(parts, "\n\n")),
-		UserPrompt:   ptr("Review src/main.py using the code-review skill."),
-		Tools:        tools,
-	}
-	handlers := ish.AgentHandlers{
-		Tools:         []ish.HostTool{staticAnalysis},
-		HostSubagents: []ish.HostSubagent{secAnalyst},
-		Model: scripted(
+	agent := ish.Agent{
+		Name:         new("lead_reviewer"),
+		Instructions: &activeReview.Content,
+		Tools:        []ish.Tool{staticAnalysis},
+		Subagents:    []ish.Subagent{secAnalyst},
+		Memory:       memory,
+		ModelHandler: scripted(
 			callsReply(
 				call("call_1", "run_static_analysis", map[string]any{"file_path": "src/main.py"}),
 				call("call_2", "task", map[string]any{"subagent_name": "security_analyst", "prompt": "Audit src/main.py"}),
@@ -150,16 +92,8 @@ func run03Skills() error {
 	}
 
 	fmt.Println("5. Agent lead_reviewer composes the skill, a host tool, a host subagent and scoped memory")
-	result, err := client.AgentRun(request, handlers, nil)
-	if err != nil {
-		return err
-	}
-	fmt.Printf("   Assistant: %s\n", val(result.Content))
-	fmt.Printf("   Tool calls: %d\n", val(result.ToolCallsCount))
-	recalled, err := memory.Get(ish.MemoryGetRequest{Key: ptr("review_policy")})
-	if err != nil {
-		return err
-	}
-	fmt.Printf("   Memory lookup result: %s\n", *recalled.Value)
-	return nil
+	result := must(agent.Run("Review src/main.py using the code-review skill."))
+	fmt.Printf("   Assistant: %s\n", result.Content)
+	fmt.Printf("   Tool calls: %d\n", result.ToolCallsCount)
+	fmt.Printf("   Memory lookup result: %s\n", *must(memory.Get("review_policy")))
 }

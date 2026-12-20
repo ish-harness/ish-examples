@@ -3,65 +3,54 @@ package io.github.ishharness.examples;
 import static io.github.ishharness.examples.Helpers.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpServer;
-import io.github.ishharness.AgentHandlers;
-import io.github.ishharness.AgentRunRequest;
-import io.github.ishharness.ClientOptions;
-import io.github.ishharness.IshClient;
-import io.github.ishharness.McpClient;
-import io.github.ishharness.McpServer;
-import io.github.ishharness.McpServerCreateRequest;
-import io.github.ishharness.McpServerHandleRequest;
-import io.github.ishharness.McpServerRegisterRequest;
-import io.github.ishharness.McpTransportAgentToolsRequest;
-import io.github.ishharness.McpTransportCallToolRequest;
-import io.github.ishharness.McpTransportStartRequest;
-import io.github.ishharness.ToolHandler;
+import io.github.ishharness.*;
+import io.github.ishharness.types.*;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
 /**
  * Example 04: serve and use Model Context Protocol (MCP) tools.
  *
- * <p>The example serves two tools with an McpServer over a local HTTP endpoint (Rust validates every
- * request and builds every response), loads them back with an McpClient, calls one directly, and then
- * gives the same Rust-described tools to an agent backed by a scripted host model. It runs without an
- * API key.
+ * <p>The example serves two tools (plain functions) with an McpServer over a local HTTP endpoint (Rust
+ * validates every request and builds every response), lists them back with an McpClient, calls one
+ * directly, and then gives the same client to an agent (a member of the agent, so Rust adds its tools)
+ * backed by a scripted host model. It runs without an API key.
  */
 public final class Example04_McpTools {
     private static final Map<String, Double> PRICES = Map.of("AAPL", 224.50, "GOOG", 178.30, "MSFT", 418.20, "TSLA", 250.10);
     private static final Map<String, Double> RATES = Map.of("USD", 1.0, "EUR", 0.92, "GBP", 0.77, "JPY", 152.0);
 
-    private static JsonNode lookupStockPrice(String name, JsonNode arguments) {
+    static Object lookupStockPrice(ObjectNode arguments, Cancellation cancellation) {
         String symbol = arguments.path("symbol").asText("UNKNOWN").toUpperCase(Locale.ROOT);
-        return text(String.format(Locale.ROOT, "Ticker %s: Price $%.2f USD (+1.45%% today)", symbol, PRICES.getOrDefault(symbol, 100.00)));
+        return String.format(Locale.ROOT, "Ticker %s: Price $%.2f USD (+1.45%% today)", symbol, PRICES.getOrDefault(symbol, 100.00));
     }
 
-    private static JsonNode calculateCurrencyExchange(String name, JsonNode arguments) {
+    static Object calculateCurrencyExchange(ObjectNode arguments, Cancellation cancellation) {
         double amount = arguments.path("amount").asDouble(0.0);
         String source = arguments.path("from_currency").asText("USD").toUpperCase(Locale.ROOT);
         String target = arguments.path("to_currency").asText("EUR").toUpperCase(Locale.ROOT);
         double converted = amount / RATES.getOrDefault(source, 1.0) * RATES.getOrDefault(target, 1.0);
-        return text(String.format(Locale.ROOT, "%.2f %s = %.2f %s", amount, source, converted, target));
+        return String.format(Locale.ROOT, "%.2f %s = %.2f %s", amount, source, converted, target);
     }
 
-    /** Registers one tool and keeps the handler for the name Rust gives it. */
-    private static void register(McpServer server, Map<String, ToolHandler> handlers, String descriptor, ToolHandler handler) {
-        var registered = server.register(new McpServerRegisterRequest()
-            .withKind("tool").withDescriptor(object(descriptor)).withHasHandler(true));
-        handlers.put(registered.getHandler(), handler);
-    }
+    private static final List<Tool> TOOLS = List.of(
+        new Tool("lookup_stock_price", "Fetch the latest stock price and ticker statistics.", "symbol: string",
+            Example04_McpTools::lookupStockPrice),
+        new Tool("calculate_currency_exchange", "Convert an amount between two currencies.",
+            "amount: number, from_currency: string, to_currency: string", Example04_McpTools::calculateCurrencyExchange));
 
-    private static HttpServer startHttp(McpServer server, Map<String, ToolHandler> handlers) throws Exception {
+    private static HttpServer startHttp(McpServer server) throws Exception {
         HttpServer http = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         http.createContext("/", exchange -> {
             try (exchange) {
                 JsonNode body = MAPPER.readTree(exchange.getRequestBody().readAllBytes());
-                var response = server.handle(new McpServerHandleRequest().withRequest(body), handlers, null).getResponse();
-                if (response == null || response.isNull()) {
+                Object response = server.handle(body, TOOLS);
+                if (response == null) {
                     exchange.sendResponseHeaders(204, -1);
                     return;
                 }
@@ -79,50 +68,27 @@ public final class Example04_McpTools {
 
     public static void main(String[] args) throws Exception {
         System.out.println("=== Example 04: Model Context Protocol (MCP) ===");
-        try (IshClient client = IshClient.open(new ClientOptions());
-             McpServer server = McpServer.create(client, new McpServerCreateRequest()
-                 .withServerName("sample-mcp-server").withServerVersion("1.0.0"))) {
-            Map<String, ToolHandler> handlers = new HashMap<>();
-            register(server, handlers, """
-                {"name": "lookup_stock_price",
-                 "description": "Fetch the latest stock price and ticker statistics.",
-                 "inputSchema": {"type": "object",
-                   "properties": {"symbol": {"type": "string", "description": "Stock ticker symbol (e.g. AAPL, GOOG)"}},
-                   "required": ["symbol"]}}""",
-                ToolHandler.blocking((name, arguments, cancel) -> lookupStockPrice(name, arguments)));
-            register(server, handlers, """
-                {"name": "calculate_currency_exchange",
-                 "description": "Convert an amount between two currencies.",
-                 "inputSchema": {"type": "object",
-                   "properties": {
-                     "amount": {"type": "number", "description": "Amount to convert"},
-                     "from_currency": {"type": "string", "description": "Base currency code (e.g. USD)"},
-                     "to_currency": {"type": "string", "description": "Target currency code (e.g. EUR)"}},
-                   "required": ["amount", "from_currency", "to_currency"]}}""",
-                ToolHandler.blocking((name, arguments, cancel) -> calculateCurrencyExchange(name, arguments)));
-
-            HttpServer http = startHttp(server, handlers);
-            try (McpClient mcp = McpClient.create(client,
-                new McpTransportStartRequest().withUrl("http://127.0.0.1:" + http.getAddress().getPort() + "/mcp"))) {
-                var tools = mcp.agentTools(new McpTransportAgentToolsRequest()).getTools();
+        try (McpServer server = new McpServer().withServerName("sample-mcp-server").withServerVersion("1.0.0")) {
+            HttpServer http = startHttp(server);
+            try (McpClient mcp = new McpClient().withUrl("http://127.0.0.1:" + http.getAddress().getPort() + "/mcp")) {
                 System.out.println("Remote MCP tools:");
-                for (var item : tools) {
-                    System.out.println("- " + item.getName() + ": " + item.getDescription());
+                for (JsonNode item : node(mcp.tools())) {
+                    System.out.println("- " + item.path("name").asText() + ": " + item.path("description").asText());
                 }
 
-                var direct = mcp.callTool(new McpTransportCallToolRequest()
-                    .withName("lookup_stock_price").withArguments(node(Map.of("symbol", "AAPL"))));
-                System.out.println("Direct MCP call: " + direct.getText());
+                String direct = mcp.callTool("lookup_stock_price",
+                    new McpTransportCallToolRequest().withArguments(node(Map.of("symbol", "AAPL"))));
+                System.out.println("Direct MCP call: " + direct);
 
                 var model = scripted(
                     calls(call("call_1", "lookup_stock_price", Map.of("symbol", "GOOG"))),
                     reply("The MCP tool returned the GOOG quote."));
-                AgentRunRequest request = new AgentRunRequest()
-                    .withAgentName("stock_helper")
-                    .withSystemPrompt("Use the supplied market tools to answer the user.")
-                    .withUserPrompt("Look up GOOG.")
-                    .withTools(tools);
-                var result = client.agentRun(request, new AgentHandlers().withModel(model), null);
+                var agent = new Agent()
+                    .withName("stock_helper")
+                    .withInstructions("Use the supplied market tools to answer the user.")
+                    .withMcpClients(List.of(mcp))
+                    .withModelHandler(model::answer);
+                var result = agent.run("Look up GOOG.");
                 System.out.println("Agent response: " + result.getContent());
             } finally {
                 http.stop(0);

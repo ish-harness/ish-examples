@@ -2,41 +2,28 @@
  * Example 01: Quickstart.
  *
  * Demonstrates:
- * - Opening the explicit IshClient
- * - Two host tools, each a descriptor plus a ToolHandler
- * - One typed agent run request answered by one typed response
- * - A scripted host model that answers offline: first it calls both tools, then it answers
+ * - An Agent value: no client to open or close
+ * - Two tools, each an AsyncTool built from a plain function and a short parameter list
+ * - One run answered by one AgentRunResponse
+ * - A scripted host model (the agent's async_model_handler) that answers offline: first it calls both tools, then it answers
  */
-import { IshClient, ModelHandler, ToolHandler } from "ish-harness";
+import { Agent, AsyncTool } from "ish-harness";
 import { nextReply } from "./helpers.mjs";
 
-// 1. Host tools: the descriptor tells the model what the tool is, the handler runs it
-const getWeather = async (name, /** @type {any} */ { city }) => `Weather in ${city}: 72°F, Clear skies`;
+// 1. Tools: a name, a description, the parameters and the function that runs it
+const getWeather = async (/** @type {any} */ { city }) => `Weather in ${city}: 72°F, Clear skies`;
 
-const calculateTripCost = async (name, /** @type {any} */ { days, hotel_rate, flight_cost }) =>
+const calculateTripCost = async (/** @type {any} */ { days, hotel_rate, flight_cost }) =>
   `Estimated trip cost for ${days} days: $${(days * hotel_rate + flight_cost).toFixed(2)}`;
 
 const TOOLS = [
-  {
-    descriptor: {
-      name: "get_weather",
-      description: "Get current weather conditions for a city.",
-      parameters: { type: "object", properties: { city: { type: "string" } }, required: ["city"] },
-    },
-    handler: ToolHandler.asynchronous(getWeather),
-  },
-  {
-    descriptor: {
-      name: "calculate_trip_cost",
-      description: "Calculate total estimated trip cost.",
-      parameters: {
-        type: "object",
-        properties: { days: { type: "integer" }, hotel_rate: { type: "number" }, flight_cost: { type: "number" } },
-        required: ["days", "hotel_rate", "flight_cost"],
-      },
-    },
-    handler: ToolHandler.asynchronous(calculateTripCost),
-  },
+  new AsyncTool("get_weather", "Get current weather conditions for a city.", "city: string", getWeather),
+  new AsyncTool(
+    "calculate_trip_cost",
+    "Calculate total estimated trip cost.",
+    "days: integer, hotel_rate: number, flight_cost: number",
+    calculateTripCost,
+  ),
 ];
 
 // 2. A scripted host model: each call to the model returns the next reply
@@ -50,7 +37,7 @@ function scriptedModel() {
     },
     { content: "Tokyo is 72°F with clear skies. The 5-day trip is about $1650.00." },
   ];
-  return ModelHandler.asynchronous(async () => nextReply(replies));
+  return async () => nextReply(replies);
 }
 
 async function main() {
@@ -59,21 +46,16 @@ async function main() {
   console.log("Tools: get_weather, calculate_trip_cost");
   console.log(`User: ${prompt}`);
 
-  // 3. Open the client, run the agent, close the client
-  const client = await IshClient.openAsync({});
-  try {
-    const request = {
-      agent_name: "travel_concierge",
-      system_prompt: "You are a helpful travel planning assistant.",
-      user_prompt: prompt,
-    };
-    const handlers = { tools: TOOLS, model: scriptedModel() };
-    const result = await client.agentRunAsync(request, handlers);
-    console.log(`Assistant: ${result.content}`);
-    console.log(`Tool calls: ${result.tool_calls_count}`);
-  } finally {
-    await client.closeAsync();
-  }
+  // 3. The agent is a value: build it and run it
+  const agent = new Agent({
+    name: "travel_concierge",
+    instructions: "You are a helpful travel planning assistant.",
+    tools: TOOLS,
+    async_model_handler: scriptedModel(),
+  });
+  const result = await agent.runAsync(prompt);
+  console.log(`Assistant: ${result.content}`);
+  console.log(`Tool calls: ${result.tool_calls_count}`);
 }
 
 main().catch((error) => {

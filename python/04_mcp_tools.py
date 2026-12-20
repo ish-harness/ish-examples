@@ -1,9 +1,9 @@
 """Example 04: serve and use Model Context Protocol (MCP) tools.
 
-The example serves two tools with an McpServer over a local HTTP endpoint (Rust validates
-every request and builds every response), loads them back with an McpClient, calls one
-directly, and then gives the same Rust-described tools to an agent backed by a scripted
-host model. It runs without an API key.
+The example serves two Tool values with an McpServer over a local HTTP endpoint (Rust validates
+every request in McpServer.handle and builds every response), loads them back with an McpClient
+(McpClient.tools), calls one directly (McpClient.call_tool), and then gives the same client to an
+Agent (the mcp_clients member) backed by a scripted host model. It runs without an API key.
 """
 
 import asyncio
@@ -11,35 +11,18 @@ import json
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-from ish import (
-    AgentHandlers,
-    AgentRunRequest,
-    ClientOptions,
-    IshClient,
-    McpClient,
-    McpServer,
-    McpServerCreateRequest,
-    McpServerHandleRequest,
-    McpServerRegisterRequest,
-    McpTransportAgentToolsRequest,
-    McpTransportCallToolRequest,
-    McpTransportStartRequest,
-    ModelHandler,
-    ModelResponse,
-    ToolCall,
-    ToolHandler,
-)
+from ish import Agent, McpClient, McpServer, Tool
 
 PRICES = {"AAPL": 224.50, "GOOG": 178.30, "MSFT": 418.20, "TSLA": 250.10}
 RATES = {"USD": 1.0, "EUR": 0.92, "GBP": 0.77, "JPY": 152.0}
 
 
-def lookup_stock_price(name, arguments, cancellation):
+def lookup_stock_price(arguments, cancellation):
     symbol = str(arguments.get("symbol", "UNKNOWN")).upper()
     return f"Ticker {symbol}: Price ${PRICES.get(symbol, 100.00):.2f} USD (+1.45% today)"
 
 
-def calculate_currency_exchange(name, arguments, cancellation):
+def calculate_currency_exchange(arguments, cancellation):
     amount = float(arguments.get("amount", 0.0))
     source = str(arguments.get("from_currency", "USD")).upper()
     target = str(arguments.get("to_currency", "EUR")).upper()
@@ -47,53 +30,19 @@ def calculate_currency_exchange(name, arguments, cancellation):
     return f"{amount:.2f} {source} = {converted:.2f} {target}"
 
 
-def build_server(client: IshClient):
-    """Registers both tools and returns the server with the handler for each registered name."""
-    server = McpServer.create(client, McpServerCreateRequest(server_name="sample-mcp-server", server_version="1.0.0"))
-    handlers = {}
-    tools = [
-        (
-            {
-                "name": "lookup_stock_price",
-                "description": "Fetch the latest stock price and ticker statistics.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {"symbol": {"type": "string", "description": "Stock ticker symbol (e.g. AAPL, GOOG)"}},
-                    "required": ["symbol"],
-                },
-            },
-            lookup_stock_price,
-        ),
-        (
-            {
-                "name": "calculate_currency_exchange",
-                "description": "Convert an amount between two currencies.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "amount": {"type": "number", "description": "Amount to convert"},
-                        "from_currency": {"type": "string", "description": "Base currency code (e.g. USD)"},
-                        "to_currency": {"type": "string", "description": "Target currency code (e.g. EUR)"},
-                    },
-                    "required": ["amount", "from_currency", "to_currency"],
-                },
-            },
-            calculate_currency_exchange,
-        ),
-    ]
-    for descriptor, function in tools:
-        registered = server.register(
-            McpServerRegisterRequest(kind="tool", descriptor=descriptor, has_handler=True))
-        handlers[registered.handler] = ToolHandler.blocking(function)
-    return server, handlers
+TOOLS = [
+    Tool("lookup_stock_price", "Fetch the latest stock price and ticker statistics.", "symbol: string",
+         lookup_stock_price),
+    Tool("calculate_currency_exchange", "Convert an amount between two currencies.",
+         "amount: number, from_currency: string, to_currency: string", calculate_currency_exchange),
+]
 
 
-def start_http(server: McpServer, handlers) -> HTTPServer:
+def start_http(server: McpServer) -> HTTPServer:
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
-            response = server.handle(
-                McpServerHandleRequest(request=json.loads(body.decode("utf-8"))), handlers).response
+            response = server.handle(json.loads(body.decode("utf-8")), TOOLS)
             if response is None:
                 self.send_response(204)
                 self.end_headers()
@@ -115,47 +64,42 @@ def start_http(server: McpServer, handlers) -> HTTPServer:
 
 async def main() -> None:
     print("=== Example 04: Model Context Protocol (MCP) ===")
-    client = await IshClient.open_async(ClientOptions())
-    server, server_handlers = build_server(client)
-    http = start_http(server, server_handlers)
-    mcp = None
+    server = McpServer(server_name="sample-mcp-server", server_version="1.0.0")
+    # The server's Rust handle is created by its first call; do it here, before the HTTP thread and the client both need it
+    server.handle({"jsonrpc": "2.0", "id": 0, "method": "ping"}, TOOLS)
+    http = start_http(server)
+    mcp = McpClient(url=f"http://127.0.0.1:{http.server_port}/mcp")
     try:
-        mcp = await McpClient.create_async(
-            client, McpTransportStartRequest(url=f"http://127.0.0.1:{http.server_port}/mcp"))
-        tools = (await mcp.agent_tools_async(McpTransportAgentToolsRequest())).tools or []
         print("Remote MCP tools:")
-        for item in tools:
-            print(f"- {item.name}: {item.description}")
+        for item in mcp.tools():
+            print(f"- {item['name']}: {item['description']}")
 
-        direct = await mcp.call_tool_async(McpTransportCallToolRequest(
-            name="lookup_stock_price", arguments={"symbol": "AAPL"}))
-        print(f"Direct MCP call: {direct.text}")
+        direct = mcp.call_tool("lookup_stock_price", arguments={"symbol": "AAPL"})
+        print(f"Direct MCP call: {direct}")
 
         replies = iter(
             [
-                ModelResponse(tool_calls=[ToolCall(id="call_1", name="lookup_stock_price", arguments={"symbol": "GOOG"})]),
-                ModelResponse(content="The MCP tool returned the GOOG quote."),
+                {"tool_calls": [{"id": "call_1", "name": "lookup_stock_price", "arguments": {"symbol": "GOOG"}}]},
+                {"content": "The MCP tool returned the GOOG quote."},
             ]
         )
 
-        async def reply(request, chunks, cancellation):
+        async def reply(request, chunks):
             return next(replies)
 
-        request = AgentRunRequest(
-            agent_name="stock_helper",
-            system_prompt="Use the supplied market tools to answer the user.",
-            user_prompt="Look up GOOG.",
-            tools=tools,
+        agent = Agent(
+            name="stock_helper",
+            instructions="Use the supplied market tools to answer the user.",
+            mcp_clients=[mcp],
+            async_model_handler=reply,
         )
-        result = await client.agent_run_async(request, AgentHandlers(model=ModelHandler.asynchronous(reply)))
+        result = await agent.run_async("Look up GOOG.")
         print(f"Agent response: {result.content}")
     finally:
-        if mcp is not None:
-            await mcp.close_async()
+        mcp.close()
         http.shutdown()
         http.server_close()
         server.close()
-        await client.close_async()
 
 
 if __name__ == "__main__":

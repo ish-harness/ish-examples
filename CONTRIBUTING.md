@@ -9,7 +9,7 @@ This repository provides clear, minimal, and fully runnable sample applications 
 ## 1. Repository Structure
 
 Examples are organized by language SDK:
-- `python/`: Python examples using `ish` (`IshClient`, typed request objects, async/await, host tools and handlers, `DurableWorkflow`, `MemoryStore`).
+- `python/`: Python examples using `ish` (`Agent`, `Tool`, async/await, `Workflow`, `Memory`).
 - `typescript/`: Node.js / TypeScript examples using `ish-harness`.
 - `rust/`: Native Rust examples importing `ish-harness`.
 - `go/`: Go examples using the `ish` package.

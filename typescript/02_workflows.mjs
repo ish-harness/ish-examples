@@ -2,176 +2,101 @@
  * Example 02: Durable Workflows with Step Memoization and Retries.
  *
  * Demonstrates:
- * - Multi-step durable workflows built with WorkflowGraphBuilder and run by DurableWorkflow.runGraph
+ * - Multi-step durable workflows built as a Graph of plain step functions and run by Workflow.runGraph
  * - Automatic step memoization (completed steps are replayed from persistence)
  * - Replay execution without re-running completed steps
  * - Parallel branches, a bounded map step and a condition loop evaluated in Rust
- * - A host storage connector that keeps the workflow records in memory
+ * - A second workflow that keeps its records in memory (no path)
  */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DurableWorkflow, IshClient, StorageHandler, ToolHandler, WorkflowGraphBuilder } from "ish-harness";
+import { Graph, Workflow } from "ish-harness";
 import { canonical } from "./helpers.mjs";
 
 const callCount = { fetch_user: 0, enrich_profile: 0, generate_report: 0 };
 
-// Step handlers receive the step name and the workflow state and return the next state.
-const fetchUser = async (name, state) => {
+// Step functions receive the workflow state and return the next state.
+const fetchUser = (state) => {
   callCount.fetch_user += 1;
   return { ...state, name: "Ada Lovelace", role: "Mathematician" };
 };
-const enrichProfile = async (name, state) => {
+const enrichProfile = (state) => {
   callCount.enrich_profile += 1;
   return { ...state, projects: ["Analytical Engine", "First Algorithm"], verified: true };
 };
-const generateReport = async (name, state) => {
+const generateReport = (state) => {
   callCount.generate_report += 1;
   const report = `Report for ${state.name} (${state.role}): verified=${state.verified}, projects=${state.projects.join(", ")}`;
   return { ...state, report };
 };
 
-/** Example host storage adapter; Rust retains WAL and workflow semantics. */
-class MemoryConnector {
-  rows = new Map();
-
-  id(collection, key) {
-    return `${collection}\0${key}`;
-  }
-
-  handle = (request) => {
-    // Dispatch on request.op: get, put, put_if, query or delete.
-    const id = this.id(request.collection, request.key);
-    switch (request.op) {
-      case "get":
-        return this.rows.has(id) ? structuredClone(this.rows.get(id)) : null;
-      case "put":
-        this.rows.set(id, structuredClone(request.record));
-        return null;
-      case "put_if": {
-        const revision = this.rows.get(id)?.revision ?? null;
-        if (revision !== (request.expected_revision ?? null)) return false;
-        this.rows.set(id, structuredClone(request.record));
-        return true;
-      }
-      case "query": {
-        const filters = request.filters ?? {};
-        const rows = [...this.rows.entries()]
-          .filter(([rowId, row]) => rowId.startsWith(`${request.collection}\0`)
-            && Object.entries(filters).every(([name, value]) => row[name] === value))
-          .map(([, row]) => structuredClone(row));
-        if (request.order_by) {
-          const field = request.order_by;
-          const sign = request.descending ? -1 : 1;
-          const rank = (row) => (row[field] === undefined || row[field] === null ? 1 : 0);
-          rows.sort((a, b) => sign * (rank(a) - rank(b) || (a[field] < b[field] ? -1 : a[field] > b[field] ? 1 : 0)));
-        }
-        return request.limit != null ? rows.slice(0, request.limit) : rows;
-      }
-      case "delete":
-        return this.rows.delete(id);
-      default:
-        throw new Error(`unsupported storage request: ${JSON.stringify(request)}`);
-    }
-  };
-}
-
-function addStep(builder, nodeId, options = {}) {
-  builder.addNode({ node: { id: nodeId, kind: "step", handler: nodeId, ...options } });
-}
-
-function addEdge(builder, source, target) {
-  builder.addEdge({ from: source, to: target });
-}
-
 const counts = () => Object.entries(callCount).map(([name, count]) => `${name}=${count}`).join(" ");
 
-async function runOnboarding(client, directory) {
+async function runOnboarding(directory) {
   // Rust runs the steps in order, feeding each output into the next step.
-  const builder = WorkflowGraphBuilder.create(client, { entry: "fetch_user" });
-  for (const step of ["fetch_user", "enrich_profile", "generate_report"]) addStep(builder, step);
-  addEdge(builder, "fetch_user", "enrich_profile");
-  addEdge(builder, "enrich_profile", "generate_report");
-  addEdge(builder, "generate_report", "END");
-  const graph = builder.build({}).graph;
-  builder.close();
+  const graph = new Graph({ entry: "fetch_user" });
+  graph.addNode("fetch_user", fetchUser);
+  graph.addNode("enrich_profile", enrichProfile);
+  graph.addNode("generate_report", generateReport);
+  graph.addEdge("fetch_user", "enrich_profile");
+  graph.addEdge("enrich_profile", "generate_report");
+  graph.addEdge("generate_report", "END");
 
-  const workflow = await DurableWorkflow.createAsync(
-    client,
-    { path: join(directory, "workflow.db") },
-    { workflow_id: "wf_onboarding_ada_001" },
-  );
-  const handlers = {
-    fetch_user: ToolHandler.asynchronous(fetchUser),
-    enrich_profile: ToolHandler.asynchronous(enrichProfile),
-    generate_report: ToolHandler.asynchronous(generateReport),
-  };
+  const workflow = new Workflow("wf_onboarding_ada_001", { path: join(directory, "workflow.db") });
   try {
     console.log("PART 1: Durable onboarding pipeline with step memoization");
-    const run1 = await workflow.runGraphAsync({ graph, initial_state: { user_id: "usr_ada" } }, handlers);
+    const run1 = await workflow.runGraphAsync(graph, { user_id: "usr_ada" });
     console.log(`Run 1 report: ${/** @type {Record<string, any>} */ (run1.state).report}`);
     console.log(`Step invocations after run 1: ${counts()}`);
-    const run2 = await workflow.runGraphAsync({ graph, initial_state: { user_id: "usr_ada" } }, handlers);
+    const run2 = await workflow.runGraphAsync(graph, { user_id: "usr_ada" });
     console.log(`Run 2 report: ${/** @type {Record<string, any>} */ (run2.state).report}`);
     console.log(`Step invocations after replay: ${counts()}`);
   } finally {
     await workflow.closeAsync();
+    graph.close();
   }
 }
 
-async function runControlFlowExample(client) {
-  console.log("PART 2: Rust-routed fan-out, map, condition loop and connector replay");
-  const connector = new MemoryConnector();
-  const store = await client.openPersistenceConnectorAsync({ mode: "Memory" }, StorageHandler.blocking(connector.handle));
+async function runControlFlowExample() {
+  console.log("PART 2: Rust-routed fan-out, map, condition loop and replay");
   const calls = [];
 
-  const step = (name, fn) => ToolHandler.blocking((_name, state) => {
+  // Each node function records its call, then returns its state update.
+  const step = (name, fn) => (state) => {
     calls.push(name);
     return fn(state);
-  });
-
-  const handlers = {
-    start: step("noop", () => ({})),
-    left: step("left", () => ({ ordered: ["left"], sum: 1 })),
-    right: step("right", () => ({ ordered: ["right"], sum: 2 })),
-    join: step("noop", () => ({})),
-    map: step("map_item", (state) => state.item),
-    draft: step("increment", (state) => ({ score: (state.score ?? 0) + 0.5 })),
-    verify: step("noop", () => ({})),
   };
 
-  const builder = WorkflowGraphBuilder.create(client, { entry: "start", max_steps: 24 });
-  addStep(builder, "start");
-  addStep(builder, "left");
-  addStep(builder, "right");
-  addStep(builder, "join", { join: true });
-  builder.addNode({
-    node: { id: "map", kind: "map_fan_out", handler: "map", items_path: "items", output_key: "mapped", max_concurrency: 2 },
+  const graph = new Graph({ entry: "start", max_steps: 24 });
+  graph.addNode("start", step("noop", () => ({})));
+  graph.addNode("left", step("left", () => ({ ordered: ["left"], sum: 1 })));
+  graph.addNode("right", step("right", () => ({ ordered: ["right"], sum: 2 })));
+  graph.addNode("join", step("noop", () => ({})), { join: true });
+  graph.addNode("map", step("map_item", (state) => state.item), {
+    kind: "map_fan_out",
+    items_path: "items",
+    output_key: "mapped",
+    max_concurrency: 2,
   });
-  addStep(builder, "draft", { max_visits: 4 });
-  addStep(builder, "verify");
-  builder.addParallel({ from: "start", targets: ["left", "right"] });
-  addEdge(builder, "left", "join");
-  addEdge(builder, "right", "join");
-  addEdge(builder, "join", "map");
-  addEdge(builder, "map", "draft");
-  addEdge(builder, "draft", "verify");
-  builder.addConditional({
-    from: "verify",
-    branches: [{ when: { op: "lt", path: "score", value: 1.0 }, to: "draft" }],
-    default: "END",
-  });
-  builder.setReducer({ field: "ordered", reducer: "append" });
-  builder.setReducer({ field: "sum", reducer: "sum" });
-  const graph = builder.build({}).graph;
-  builder.close();
+  graph.addNode("draft", step("increment", (state) => ({ score: (state.score ?? 0) + 0.5 })), { max_visits: 4 });
+  graph.addNode("verify", step("noop", () => ({})));
+  graph.addParallel("start", ["left", "right"]);
+  graph.addEdge("left", "join");
+  graph.addEdge("right", "join");
+  graph.addEdge("join", "map");
+  graph.addEdge("map", "draft");
+  graph.addEdge("draft", "verify");
+  graph.addBranch("verify", [{ when: { op: "lt", path: "score", value: 1.0 }, to: "draft" }], "END");
+  graph.setReducer("ordered", "append");
+  graph.setReducer("sum", "sum");
 
-  const workflow = DurableWorkflow.borrow(client, store.handleId(), { workflow_id: "wf-control-flow-example" });
+  // Without a path the workflow keeps its records in memory.
+  const workflow = new Workflow("wf-control-flow-example");
   const initial = { items: ["a", "b", "c"], score: 0 };
-  const request = { graph, initial_state: initial };
-  const first = await workflow.runGraphAsync(request, handlers);
+  const first = await workflow.runGraphAsync(graph, initial);
   const callsAfterFirst = calls.length;
-  const replay = await workflow.runGraphAsync(request, handlers);
+  const replay = await workflow.runGraphAsync(graph, initial);
   const state = /** @type {Record<string, any>} */ (first.state);
   if (canonical(state.mapped) !== canonical(["a", "b", "c"])) throw new Error("unexpected mapped state");
   if (canonical(state.ordered) !== canonical(["left", "right"])) throw new Error("unexpected ordered state");
@@ -179,20 +104,19 @@ async function runControlFlowExample(client) {
   if (canonical(replay.state) !== canonical(first.state) || calls.length !== callsAfterFirst) {
     throw new Error("durable workflow replay re-executed completed callbacks");
   }
-  console.log("Connector-backed run:", canonical(first.state));
+  console.log("Graph run:", canonical(first.state));
   console.log("Replay callback additions:", calls.length - callsAfterFirst);
-  store.close();
+  workflow.close();
+  graph.close();
 }
 
 async function main() {
   console.log("=== Example 02: Durable Workflows ===");
-  const client = await IshClient.openAsync({});
   const directory = mkdtempSync(join(tmpdir(), "ish-workflow-demo-"));
   try {
-    await runOnboarding(client, directory);
-    await runControlFlowExample(client);
+    await runOnboarding(directory);
+    await runControlFlowExample();
   } finally {
-    await client.closeAsync();
     rmSync(directory, { recursive: true, force: true });
   }
 }

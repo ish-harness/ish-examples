@@ -1,73 +1,45 @@
-//! Small helpers shared by the examples: a host tool built from a closure, a scripted host model and
-//! canonical JSON output.
+//! Small helpers shared by the examples: a scripted host model and its tool-call replies, and canonical
+//! JSON output.
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
-use ish_harness::{
-    Error, HostTool, ModelHandler, ModelResponse, ToolCall, ToolDescriptor, ToolHandler,
-};
-use serde_json::{json, Value};
+use ish_harness::errors;
+use ish_harness::types::{HostModelRequest, ModelResponse, ToolCall};
+use ish_harness::ModelChunks;
+use serde_json::{json, Map, Value};
 
-/// A host tool: the descriptor Rust shows the model and the blocking handler that runs it.
-pub fn host_tool(
-    name: &str,
-    description: &str,
-    parameters: Value,
-    run: impl Fn(Value) -> String + Send + Sync + 'static,
-) -> HostTool {
-    HostTool {
-        descriptor: Some(descriptor(name, description, parameters)),
-        handler: Some(ToolHandler::blocking(move |_name, arguments, _cancel| {
-            Ok(Value::String(run(arguments)))
-        })),
-    }
-}
+/// The arguments a tool, subagent or graph node function receives: a JSON object.
+pub type Args = Map<String, Value>;
 
-/// A tool descriptor with the JSON-schema parameters of the tool.
-pub fn descriptor(name: &str, description: &str, parameters: Value) -> ToolDescriptor {
-    ToolDescriptor {
-        name: Some(name.into()),
-        description: Some(description.into()),
-        parameters: Some(parameters),
-        ..Default::default()
-    }
-}
-
-/// A scripted host model: each call to the model returns the next reply.
-pub fn scripted(responses: Vec<ModelResponse>) -> ModelHandler {
-    let replies = Mutex::new(VecDeque::from(responses));
-    ModelHandler::blocking(move |_request, _chunks, _cancel| {
-        replies
+/// A scripted host model for `Agent::model_handler`: each call to the model returns the next reply.
+pub fn scripted(
+    replies: impl IntoIterator<Item = ModelResponse>,
+) -> impl Fn(HostModelRequest, ModelChunks) -> Result<ModelResponse, errors::Error> + Send + Sync + 'static
+{
+    let replies = Mutex::new(replies.into_iter().collect::<VecDeque<_>>());
+    move |_: HostModelRequest, _: ModelChunks| {
+        Ok(replies
             .lock()
             .unwrap()
             .pop_front()
-            .ok_or_else(|| Error::new("the scripted model has no reply left", None, None, None))
-    })
-}
-
-/// A model reply that calls tools.
-pub fn calls(tool_calls: Vec<ToolCall>) -> ModelResponse {
-    ModelResponse {
-        tool_calls: Some(tool_calls),
-        ..Default::default()
+            .expect("the scripted model has no reply left"))
     }
 }
 
-/// A model reply with the final answer.
-pub fn reply(content: &str) -> ModelResponse {
-    ModelResponse {
-        content: Some(content.into()),
-        ..Default::default()
+/// A JSON object literal as the arguments of a tool call.
+pub fn object(value: Value) -> Args {
+    match value {
+        Value::Object(members) => members,
+        _ => Args::new(),
     }
 }
 
-/// One tool call of a model reply.
-pub fn call(id: &str, name: &str, arguments: Value) -> ToolCall {
-    ToolCall {
-        id: Some(id.into()),
-        name: Some(name.into()),
-        arguments: Some(arguments),
-    }
+/// A scripted model reply that calls one tool.
+pub fn tool_call(id: &str, name: &str, arguments: Value) -> ModelResponse {
+    ModelResponse::new().tool_calls([ToolCall::new()
+        .id(id)
+        .name(name)
+        .arguments(object(arguments))])
 }
 
 /// Compact JSON with sorted keys and whole numbers without a fraction: the same text every language prints.

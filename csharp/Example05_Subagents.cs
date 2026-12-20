@@ -1,66 +1,55 @@
 using System;
-using System.Text.Json;
 using System.Threading.Tasks;
 using Ish.Harness;
 using static Ish.Examples.Helpers;
 
 namespace Ish.Examples;
 
+/// <summary>
+/// Example 05: Isolated subagents. The lead <see cref="Agent"/> hands a task to an <see cref="AsyncSubagent"/> whose function
+/// runs its own worker agent, so the worker's tool calls stay out of the parent history. Both agents use scripted host models.
+/// </summary>
 public static class Example05_Subagents
 {
     public static async Task RunAsync()
     {
         Console.WriteLine("=== Example 05: Isolated Subagents ===");
-        using var client = await IshClient.OpenAsync(new ClientOptions());
 
         // 1. Specialized tools for subagents
-        var searchMarketData = MakeTool("search_market_data", "Fetch recent trends for a market sector.",
-            new { type = "object", properties = new { sector = new { type = "string" } }, required = new[] { "sector" } },
-            args => $"Sector {args.GetProperty("sector").GetString()}: Growth 14.2% YoY, Top driver: Cloud AI infrastructure.");
+        var searchMarketData = new Tool("search_market_data", "Fetch recent trends for a market sector.", "sector: string",
+            (args, _) => $"Sector {(string?)args["sector"]}: Growth 14.2% YoY, Top driver: Cloud AI infrastructure.");
 
-        // 2. Worker subagent: its handler runs a separate agent with its own tools and model
-        var marketAnalyst = ToolHandler.Asynchronous(async (_, arguments, cancellation) =>
+        // 2. Worker subagent: its function runs a separate agent with its own tools and model
+        var marketAnalyst = new AsyncSubagent("market_analyst", "Analyzes market trends for a sector.", async (arguments, cancellation) =>
         {
-            var worker = new AgentRunRequest
+            var model = Scripted(
+                Calls(Call("call_1", "search_market_data", new { sector = "Semiconductor" })),
+                Reply("Semiconductors grew 14.2% YoY. Cloud AI infrastructure is the top driver."));
+            var worker = new Agent
             {
-                AgentName = "market_analyst",
-                SystemPrompt = "You analyze market trends concisely in 2 sentences.",
-                UserPrompt = arguments.GetProperty("prompt").GetString(),
-            };
-            var workerHandlers = new AgentHandlers
-            {
+                Name = "market_analyst",
+                Instructions = "You analyze market trends concisely in 2 sentences.",
                 Tools = [searchMarketData],
-                Model = Scripted(
-                    Calls(Call("call_1", "search_market_data", new { sector = "Semiconductor" })),
-                    Reply("Semiconductors grew 14.2% YoY. Cloud AI infrastructure is the top driver.")),
+                ModelHandler = (_, _) => model(),
             };
-            return JsonSerializer.SerializeToElement((await client.AgentRunAsync(worker, workerHandlers, cancellation)).Content);
+            return (await worker.RunAsync((string)arguments["prompt"]!, cancellation: cancellation)).Content;
         });
 
         // 3. Lead agent has market_analyst as an isolated subagent primitive
-        var lead = new AgentRunRequest
+        var leadModel = Scripted(
+            Calls(Call("call_2", "task", new { subagent_name = "market_analyst", prompt = "Analyze the Semiconductor market." })),
+            Reply("Executive briefing: Semiconductors grew 14.2% YoY, led by Cloud AI infrastructure."));
+        var lead = new Agent
         {
-            AgentName = "lead_strategist",
-            SystemPrompt = "You are a lead strategist. Delegate market research to your market_analyst subagent.",
-            UserPrompt = "Give me an executive briefing on the Semiconductor market.",
-        };
-        var leadHandlers = new AgentHandlers
-        {
-            HostSubagents =
-            [
-                new HostSubagent
-                {
-                    Descriptor = new HostSubagentDescriptor { Name = "market_analyst", Description = "Analyzes market trends for a sector." },
-                    Handler = marketAnalyst,
-                },
-            ],
-            Model = Scripted(
-                Calls(Call("call_2", "task", new { subagent_name = "market_analyst", prompt = "Analyze the Semiconductor market." })),
-                Reply("Executive briefing: Semiconductors grew 14.2% YoY, led by Cloud AI infrastructure.")),
+            Name = "lead_strategist",
+            Instructions = "You are a lead strategist. Delegate market research to your market_analyst subagent.",
+            Subagents = [marketAnalyst],
+            ModelHandler = (_, _) => leadModel(),
         };
 
-        Console.WriteLine($"User: {lead.UserPrompt}");
-        var res = await client.AgentRunAsync(lead, leadHandlers);
+        var prompt = "Give me an executive briefing on the Semiconductor market.";
+        Console.WriteLine($"User: {prompt}");
+        var res = await lead.RunAsync(prompt);
         Console.WriteLine($"Lead Strategist Response: {res.Content}");
         Console.WriteLine($"Parent conversation history turns: {res.History?.Count ?? 0}");
         Console.WriteLine("Notice: Subagent tool calls and internal deliberations were isolated to the child!");

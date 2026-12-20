@@ -1,3 +1,5 @@
+// Example 06: scoped memory and AGENTS.md. A Memory stores and recalls entries by scope and joins an agent directly, so
+// Rust adds its prompt block and memory tools; an AgentsMd file records a pitfall learned during execution.
 package main
 
 import (
@@ -7,35 +9,23 @@ import (
 	"strings"
 
 	"github.com/ish-harness/ish-harness/sdks/go/ish"
+	"github.com/ish-harness/ish-harness/sdks/go/ish/types"
 )
 
-func run06Memory() error {
-	client, err := ish.NewIshClient(ish.ClientOptions{})
-	if err != nil {
-		return err
-	}
-	defer client.Close()
-	if err := demoScopedMemory(client); err != nil {
-		return err
-	}
-	directory, err := os.MkdirTemp("", "ish-memory-demo-")
-	if err != nil {
-		return err
-	}
+func run06Memory() {
+	demoScopedMemory()
+	directory := must(os.MkdirTemp("", "ish-memory-demo-"))
 	defer os.RemoveAll(directory)
-	return demoAgentsMd(client, directory)
+	demoAgentsMd(directory)
 }
 
-func demoScopedMemory(client ish.IshClient) error {
+func demoScopedMemory() {
 	fmt.Println("=== Example 06: Scoped Memory & AGENTS.md ===")
 	fmt.Println("PART 1: Rust-backed Scoped In-Memory Store")
 
-	// MemoryStore is process-local. Use a separate durable workflow or
+	// Memory is process-local. Use a separate durable workflow or
 	// application storage layer when memories must survive process restarts.
-	store, err := ish.MemoryStore{}.Create(client, ish.MemoryCreateRequest{})
-	if err != nil {
-		return err
-	}
+	store := &ish.Memory{}
 	defer store.Close()
 
 	// 1. Store memories across different scopes
@@ -45,115 +35,62 @@ func demoScopedMemory(client ish.IshClient) error {
 		{"db_host", "prod-cluster.internal:5432", "global"},
 		{"session_context", "Debugging memory leak in worker pool", "thread"},
 	} {
-		if err := store.Store(ish.MemoryStoreRequest{Key: &memory[0], Content: &memory[1], Scope: &memory[2]}); err != nil {
-			return err
-		}
+		check(store.StoreWith(memory[0], memory[1], types.MemoryStoreRequest{Scope: &memory[2]}))
 	}
 	fmt.Println("1. Stored memories in the Rust-backed scoped store.")
 
 	// 2. Retrieve memories by key
 	fmt.Println("2. Direct memory recall by key:")
 	for _, key := range []string{"user_name", "preferred_format"} {
-		got, err := store.Get(ish.MemoryGetRequest{Key: ptr(key), Scope: ptr("user")})
-		if err != nil {
-			return err
-		}
-		fmt.Printf("   user:%s -> '%s'\n", key, *got.Value)
+		fmt.Printf("   user:%s -> '%s'\n", key, *must(store.GetWith(key, types.MemoryGetRequest{Scope: "user"})))
 	}
 
 	// 3. Substring search across all scopes
 	fmt.Println("3. Substring search across all scopes:")
-	found, err := store.Search(ish.MemorySearchRequest{Query: ptr("cluster")})
-	if err != nil {
-		return err
-	}
-	for _, r := range found.Results {
-		fmt.Printf("   Found [%s] %s = %s\n", strings.ToUpper(val(r.Scope)), val(r.Key), val(r.Content))
+	for _, r := range must(store.Search("cluster")).Results {
+		fmt.Printf("   Found [%s] %s = %s\n", strings.ToUpper(r.Scope), r.Key, r.Content)
 	}
 
-	// 4. Integrate memory through the request fields; a scripted model uses the memory tools
+	// 4. The Memory joins the agent: Rust adds its prompt block and its two tools; a scripted model uses the tools
 	fmt.Println("4. Attaching Rust-generated memory instructions and tools explicitly:")
-	memoryTools, err := store.AgentTools(ish.MemoryAgentToolsRequest{})
-	if err != nil {
-		return err
-	}
-	names := make([]string, 0, len(memoryTools.Tools))
-	for _, item := range memoryTools.Tools {
-		names = append(names, val(item.Name))
-	}
-	fmt.Printf("   Agent tools: %s\n", strings.Join(names, ", "))
-	tools := memoryTools.Tools
-	promptBlock, err := store.GetSystemPromptBlock(ish.MemoryPromptRequest{})
-	if err != nil {
-		return err
-	}
-	parts := []string{"You are an assistant with scoped memory. Always call recall_memory to look up user preferences before answering."}
-	if val(promptBlock.PromptBlock) != "" {
-		parts = append(parts, val(promptBlock.PromptBlock))
+	// The tool list is no longer public in 0.2.0 (agent_tools is internal): these are the names Rust adds for a Memory.
+	fmt.Printf("   Agent tools: %s\n", strings.Join([]string{"recall_memory", "persist_memory"}, ", "))
+	agent := ish.Agent{
+		Name:         new("memory_assistant"),
+		Instructions: new("You are an assistant with scoped memory. Always call recall_memory to look up user preferences before answering."),
+		Memory:       store,
+		ModelHandler: scripted(
+			callsReply(
+				call("call_1", "recall_memory", map[string]any{"query": "preferred_format", "scope": "user"}),
+				call("call_2", "persist_memory", map[string]any{"key": "last_question", "content": "Asked for the preferred output format", "scope": "thread"}),
+			),
+			reply("Your preferred output format is bullet points with LaTeX math."),
+		),
 	}
 	prompt := "What is my preferred output format?"
-	request := ish.AgentRunRequest{
-		AgentName:    ptr("memory_assistant"),
-		SystemPrompt: ptr(strings.Join(parts, "\n\n")),
-		UserPrompt:   &prompt,
-		Tools:        tools,
-	}
-	handlers := ish.AgentHandlers{Model: scripted(
-		callsReply(
-			call("call_1", "recall_memory", map[string]any{"query": "preferred_format", "scope": "user"}),
-			call("call_2", "persist_memory", map[string]any{"key": "last_question", "content": "Asked for the preferred output format", "scope": "thread"}),
-		),
-		reply("Your preferred output format is bullet points with LaTeX math."),
-	)}
 	fmt.Printf("   User: %s\n", prompt)
-	result, err := client.AgentRun(request, handlers, nil)
-	if err != nil {
-		return err
-	}
-	fmt.Printf("   Assistant: %s\n", val(result.Content))
-	fmt.Printf("   Tool calls: %d\n", val(result.ToolCallsCount))
-	persisted, err := store.Get(ish.MemoryGetRequest{Key: ptr("last_question"), Scope: ptr("thread")})
-	if err != nil {
-		return err
-	}
-	fmt.Printf("   Memory persisted by the agent: %s\n", *persisted.Value)
-	return nil
+	result := must(agent.Run(prompt))
+	fmt.Printf("   Assistant: %s\n", result.Content)
+	fmt.Printf("   Tool calls: %d\n", result.ToolCallsCount)
+	fmt.Printf("   Memory persisted by the agent: %s\n", *must(store.GetWith("last_question", types.MemoryGetRequest{Scope: "thread"})))
 }
 
-func demoAgentsMd(client ish.IshClient, directory string) error {
+func demoAgentsMd(directory string) {
 	fmt.Println("PART 2: AGENTS.md Repository Memory & Automated Pitfall Recording")
 	file := filepath.Join(directory, "AGENTS.md")
 
 	// Write initial conventions
-	if err := os.WriteFile(file, []byte("# Project Conventions\n\n- All API endpoints must return ISO 8601 timestamps.\n- Use async def for all I/O calls.\n"), 0o644); err != nil {
-		return err
-	}
-	repoMem, err := ish.AgentsMdMemory{}.Create(client, ish.AgentsMdCreateRequest{Path: &file})
-	if err != nil {
-		return err
-	}
+	check(os.WriteFile(file, []byte("# Project Conventions\n\n- All API endpoints must return ISO 8601 timestamps.\n- Use async def for all I/O calls.\n"), 0o644))
+	repoMem := &ish.AgentsMd{Path: file}
 	defer repoMem.Close()
 	fmt.Println("1. Initial Loaded AGENTS.md:")
-	loaded, err := repoMem.Load(ish.AgentsMdLoadRequest{})
-	if err != nil {
-		return err
-	}
-	fmt.Println(val(loaded.Content))
+	fmt.Println(must(repoMem.Load()))
 
 	// Record newly learned pitfall
 	fmt.Println("2. Recording new pitfall observed during execution...")
-	if err := repoMem.AppendPitfall(ish.AgentsMdAppendPitfallRequest{
-		Pitfall: ptr("Never mutate shared dictionary in place during concurrent coroutines."),
-		Context: ptr("Worker pool race condition"),
-	}); err != nil {
-		return err
-	}
+	check(repoMem.AppendPitfallWith("Never mutate shared dictionary in place during concurrent coroutines.",
+		types.AgentsMdAppendPitfallRequest{Context: "Worker pool race condition"}))
 
 	fmt.Println("3. Updated AGENTS.md with Pitfalls Section:")
-	updated, err := repoMem.Load(ish.AgentsMdLoadRequest{})
-	if err != nil {
-		return err
-	}
-	fmt.Println(val(updated.Content))
-	return nil
+	fmt.Println(must(repoMem.Load()))
 }

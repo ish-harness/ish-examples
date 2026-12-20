@@ -1,3 +1,4 @@
+// Runs one example by topic (01..11) or all of them; every example uses the ish 0.2.0 surface with no client.
 package main
 
 import (
@@ -33,10 +34,10 @@ func resolveSkillsDir() string {
 	return ""
 }
 
-func runAll() error {
+func runAll() {
 	steps := []struct {
 		name string
-		fn   func() error
+		fn   func()
 	}{
 		{"01_quickstart", run01Quickstart},
 		{"02_workflows", run02Workflows},
@@ -52,11 +53,8 @@ func runAll() error {
 	}
 	for _, step := range steps {
 		fmt.Printf("\n--- Running %s ---\n", step.name)
-		if err := step.fn(); err != nil {
-			return fmt.Errorf("%s failed: %w", step.name, err)
-		}
+		step.fn()
 	}
-	return nil
 }
 
 func main() {
@@ -65,38 +63,40 @@ func main() {
 		topic = strings.ToLower(os.Args[1])
 	}
 
-	var err error
+	// An example stops with must; report its error the way every language does.
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Fprintf(os.Stderr, "Example error: %v\n", r)
+			os.Exit(1)
+		}
+	}()
 	switch topic {
 	case "01", "01_quickstart", "quickstart":
-		err = run01Quickstart()
+		run01Quickstart()
 	case "02", "02_workflows", "workflows":
-		err = run02Workflows()
+		run02Workflows()
 	case "03", "03_skills", "skills":
-		err = run03Skills()
+		run03Skills()
 	case "04", "04_mcp", "04_mcp_tools", "mcp":
-		err = run04McpTools()
+		run04McpTools()
 	case "05", "05_subagents", "subagents":
-		err = run05Subagents()
+		run05Subagents()
 	case "06", "06_memory", "memory":
-		err = run06Memory()
+		run06Memory()
 	case "07", "07_sandbox", "07_sandboxed_filesystem", "sandbox":
-		err = run07SandboxedFilesystem()
+		run07SandboxedFilesystem()
 	case "08", "08_approval", "08_approval_gates", "approval":
-		err = run08ApprovalGates()
+		run08ApprovalGates()
 	case "09", "09_streaming", "09_streaming_and_server", "streaming":
-		err = run09StreamingAndServer()
+		run09StreamingAndServer()
 	case "10", "10_interceptors", "10_interceptors_and_guardrails", "guardrails":
-		err = run10InterceptorsAndGuardrails()
+		run10InterceptorsAndGuardrails()
 	case "11", "11_coding", "11_cli_coding_agent", "coding":
-		err = run11CliCodingAgent()
+		run11CliCodingAgent()
 	case "all":
-		err = runAll()
+		runAll()
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown topic %q. Use 01..11 or all.\n", topic)
-		os.Exit(1)
-	}
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Example error: %v\n", err)
 		os.Exit(1)
 	}
 }
