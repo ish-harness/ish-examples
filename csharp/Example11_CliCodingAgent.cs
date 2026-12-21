@@ -22,7 +22,7 @@ public static class Example11_CliCodingAgent
             File.WriteAllText(Path.Combine(workspace, "AGENTS.md"), "# Coding Guidelines\nAlways verify bug fixes.\n");
             File.WriteAllText(Path.Combine(workspace, "math.py"), "def add(a: int, b: int) -> int:\n    return a - b\n");
 
-            using var sandbox = new Sandbox { RootDir = workspace };
+            using var sandbox = new Sandbox(rootDir: workspace);
             Console.WriteLine("1. Workspace AGENTS.md:");
             Console.WriteLine(await sandbox.ReadFileAsync("AGENTS.md"));
             Console.WriteLine("2. Original math.py:");

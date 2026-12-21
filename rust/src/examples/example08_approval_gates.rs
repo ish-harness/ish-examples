@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ish_harness::errors;
 use ish_harness::types::{AgentRunRequest, ModelResponse};
-use ish_harness::{Agent, Cancellation, Persistence, Tool};
+use ish_harness::{Agent, Cancellation, Persistence, PersistenceOptions, Tool};
 use serde_json::{json, Value};
 
 use super::helpers::{canonical, scripted, tool_call, Args};
@@ -129,7 +129,9 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     ));
     std::fs::create_dir_all(&directory)?;
     let persistence =
-        Persistence::new().path(directory.join("approval.db").to_string_lossy().into_owned());
+        Persistence::new(
+        PersistenceOptions::new().path(directory.join("approval.db").to_string_lossy().into_owned()),
+    )?;
     let outcome = demo_approval(&persistence);
     persistence.close()?;
     std::fs::remove_dir_all(&directory)?;

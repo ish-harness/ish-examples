@@ -19,7 +19,7 @@ func run11CliCodingAgent() {
 	check(os.WriteFile(filepath.Join(workspace, "AGENTS.md"), []byte("# Coding Guidelines\nAlways verify bug fixes.\n"), 0o644))
 	check(os.WriteFile(filepath.Join(workspace, "math.py"), []byte("def add(a: int, b: int) -> int:\n    return a - b\n"), 0o644))
 
-	sandbox := &ish.Sandbox{RootDir: &workspace}
+	sandbox := must(ish.NewSandbox(ish.SandboxOptions{RootDir: &workspace}))
 	defer sandbox.Close()
 
 	fmt.Println("1. Workspace AGENTS.md:")

@@ -68,8 +68,8 @@ public final class Example02_Workflows {
 
     private static void runOnboarding(Path directory) throws Exception {
         // Rust runs the steps in order, feeding each output into the next step.
-        try (Graph graph = new Graph().withEntry("fetch_user");
-             Workflow workflow = new Workflow("wf_onboarding_ada_001").withPath(directory.resolve("workflow.db").toString())) {
+        try (Graph graph = new Graph(new GraphOptions().withEntry("fetch_user"));
+             Workflow workflow = new Workflow("wf_onboarding_ada_001", new WorkflowOptions().withPath(directory.resolve("workflow.db").toString()))) {
             graph.addNode("fetch_user", Example02_Workflows::fetchUser);
             graph.addNode("enrich_profile", Example02_Workflows::enrichProfile);
             graph.addNode("generate_report", Example02_Workflows::generateReport);
@@ -98,7 +98,7 @@ public final class Example02_Workflows {
         System.out.println("PART 2: Rust-routed fan-out, map, condition loop and replay");
         List<String> calls = new CopyOnWriteArrayList<>();
 
-        try (Graph graph = new Graph().withEntry("start").withMaxSteps(24L)) {
+        try (Graph graph = new Graph(new GraphOptions().withEntry("start").withMaxSteps(24L))) {
             graph.addNode("start", (state, cancellation) -> step(calls, "noop", Map.of()));
             graph.addNode("left", (state, cancellation) -> step(calls, "left", Map.of("ordered", List.of("left"), "sum", 1)));
             graph.addNode("right", (state, cancellation) -> step(calls, "right", Map.of("ordered", List.of("right"), "sum", 2)));
@@ -121,7 +121,7 @@ public final class Example02_Workflows {
             graph.setReducer("ordered", StateReducer.APPEND);
             graph.setReducer("sum", StateReducer.SUM);
 
-            try (Workflow workflow = new Workflow("wf-control-flow-example")) {
+            try (Workflow workflow = new Workflow("wf-control-flow-example", new WorkflowOptions())) {
                 JsonNode initialState = node(Map.of("items", List.of("a", "b", "c"), "score", 0));
                 var first = workflow.runGraph(graph, initialState);
                 int callsAfterFirst = calls.size();

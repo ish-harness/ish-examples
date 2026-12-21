@@ -22,13 +22,13 @@ import java.util.Map;
  * </ul>
  */
 public final class Example07_SandboxedFilesystem {
-    /** The tools Rust adds to an agent that has a Sandbox member (agent_tools is internal in 0.2.0). */
+    /** The tools Rust adds to an agent that has a Sandbox member (agent_tools is internal since 0.2.0). */
     private static final List<String> SANDBOX_TOOL_NAMES =
         List.of("read_file", "write_file", "edit_file", "delete", "ls", "glob", "grep", "execute");
 
     private static void run(Path sandboxDir) {
         System.out.println("=== Example 07: Sandboxed Filesystem & Declarative Permissions ===");
-        try (Sandbox sandbox = new Sandbox().withRootDir(sandboxDir.toString())) {
+        try (Sandbox sandbox = new Sandbox(new SandboxOptions().withRootDir(sandboxDir.toString()))) {
             // 1. The sandbox and the tools it gives an agent
             System.out.println("1. Loaded " + SANDBOX_TOOL_NAMES.size() + " filesystem tools: " + String.join(", ", SANDBOX_TOOL_NAMES));
 
@@ -87,9 +87,9 @@ public final class Example07_SandboxedFilesystem {
 
             // 10. Declarative Permission Rules
             System.out.println("10. Testing declarative permission enforcement:");
-            try (Permissions permissions = new Permissions().withRules(List.of(
+            try (Permissions permissions = new Permissions(new PermissionsOptions().withRules(List.of(
                 new PermissionRule().withPaths(List.of(".env*", "secrets/**")).withOperations(List.of("*")).withMode("deny"),
-                new PermissionRule().withPaths(List.of("*.json")).withOperations(List.of("read", "write")).withMode("allow")))) {
+                new PermissionRule().withPaths(List.of("*.json")).withOperations(List.of("read", "write")).withMode("allow"))))) {
                 boolean allowed = permissions.check("config.json", new PermissionsCheckRequest().withOperation("read")).getAllowed();
                 boolean denied = permissions.check(".env.secret", new PermissionsCheckRequest().withOperation("read")).getAllowed();
                 System.out.println("   Check read on 'config.json': allowed=" + allowed);

@@ -43,6 +43,7 @@ The other languages use the same numbering and file name pattern:
 ### Notes on specific examples
 
 - **All examples** build plain values and call them: no client is opened. An `Agent` is built from its members (plain-function `Tool`s, `Subagent`s and objects such as `Memory` or `Sandbox`) and called with `agent.run(prompt)`; every call has a blocking form and an async form in every SDK.
+- **Handles are built when constructed.** `Memory`, `Sandbox`, `Persistence`, `Graph`, `Workflow`, `McpClient`, `HttpServer` and the other handles run their Rust creator in the constructor, which raises the Rust error on a bad option. Required members are positional, optional ones are options: Python `Memory(**options)`, TypeScript `new Memory(options)`, C# `new Memory(...)`, Go `ish.NewMemory(ish.MemoryOptions{})`, Rust `Memory::new(MemoryOptions::new())?`, Java `new Memory(new MemoryOptions())`.
 - **01, 03, 04, 05, 06, 07, 08, 09, 10, 11** run real agents against a scripted host model (`model_handler` on the `Agent`); the scripted replies make the tool calls, so no model or key is needed.
 - **02 (workflows)** runs replayable durable steps, then a workflow graph with parallel branches, a bounded map and a condition loop evaluated in Rust, kept in an in-memory workflow. The second run reuses the workflow ID and completed callbacks do not run again.
 - **04 (MCP)** registers two tools on an `McpServer`, serves it over a local HTTP endpoint (the example's own HTTP loop passes each JSON-RPC body to `McpServer.handle`), lists the tools through an `McpClient` and lets an agent call one.
@@ -56,12 +57,12 @@ The other languages use the same numbering and file name pattern:
 
 | Language | Version | Package |
 | :--- | :--- | :--- |
-| Python | 3.11+ | `ish-harness` 0.2.0 (PyPI) |
-| TypeScript | Node.js 22+ | `ish-harness` 0.2.0 (npm) |
-| Rust | 1.97+ | `ish-harness` 0.2.0 (crates.io) |
-| Go | 1.26+ | `github.com/ish-harness/ish-harness/sdks/go` v0.2.0 |
-| C# | .NET 10+ | `Ish.Harness` 0.2.0 (NuGet) |
-| Java | JDK 25+ | `io.github.ish-harness:ish-harness` 0.2.0 (Maven Central) |
+| Python | 3.11+ | `ish-harness` 0.2.1 (PyPI) |
+| TypeScript | Node.js 22+ | `ish-harness` 0.2.1 (npm) |
+| Rust | 1.97+ | `ish-harness` 0.2.1 (crates.io) |
+| Go | 1.26+ | `github.com/ish-harness/ish-harness/sdks/go` v0.2.1 |
+| C# | .NET 10+ | `Ish.Harness` 0.2.1 (NuGet) |
+| Java | JDK 25+ | `io.github.ish-harness:ish-harness` 0.2.1 (Maven Central) |
 
 ### Model provider keys
 
@@ -80,7 +81,7 @@ Every SDK calls the shared Rust core (`libish_core`, C ABI 4.0). The Python whee
 Install from PyPI. Example 09 also needs `httpx` for its HTTP client calls.
 
 ```bash
-pip install ish-harness==0.2.0 httpx
+pip install ish-harness==0.2.1 httpx
 python python/02_workflows.py
 ```
 
@@ -104,7 +105,7 @@ python python/11_cli_coding_agent.py
 
 ## TypeScript (`typescript/`)
 
-Install `ish-harness` 0.2.0 from npm, then run each example with Node.js 22+:
+Install `ish-harness` 0.2.1 from npm, then run each example with Node.js 22+:
 
 ```bash
 (cd typescript && npm install)

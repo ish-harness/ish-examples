@@ -20,9 +20,9 @@ func run07SandboxedFilesystem() {
 	directory = must(filepath.EvalSymlinks(directory))
 
 	// 1. Create the sandbox; it joins the agent in step 8, where Rust adds its filesystem tools
-	sandbox := &ish.Sandbox{RootDir: &directory}
+	sandbox := must(ish.NewSandbox(ish.SandboxOptions{RootDir: &directory}))
 	defer sandbox.Close()
-	// The tool list is no longer public in 0.2.0 (agent_tools is internal): these are the tools Rust adds for a Sandbox.
+	// The tool list is no longer public since 0.2.0 (agent_tools is internal): these are the tools Rust adds for a Sandbox.
 	names := []string{"read_file", "write_file", "edit_file", "delete", "ls", "glob", "grep", "execute"}
 	fmt.Printf("1. Loaded %d filesystem tools: %s\n", len(names), strings.Join(names, ", "))
 
@@ -78,10 +78,10 @@ func run07SandboxedFilesystem() {
 
 	// 10. Declarative Permission Rules
 	fmt.Println("10. Testing declarative permission enforcement:")
-	permissions := &ish.Permissions{Rules: []types.PermissionRule{
+	permissions := must(ish.NewPermissions(ish.PermissionsOptions{Rules: []types.PermissionRule{
 		{Paths: &[]string{".env*", "secrets/**"}, Operations: &[]string{"*"}, Mode: new("deny")},
 		{Paths: &[]string{"*.json"}, Operations: &[]string{"read", "write"}, Mode: new("allow")},
-	}}
+	}}))
 	defer permissions.Close()
 	allowed := must(permissions.CheckWith("config.json", types.PermissionsCheckRequest{Operation: new("read")}))
 	denied := must(permissions.CheckWith(".env.secret", types.PermissionsCheckRequest{Operation: new("read")}))

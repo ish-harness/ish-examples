@@ -22,7 +22,7 @@ import java.util.Map;
  * </ul>
  */
 public final class Example06_Memory {
-    /** The tools Rust adds to an agent that has a Memory member (agent_tools is internal in 0.2.0). */
+    /** The tools Rust adds to an agent that has a Memory member (agent_tools is internal since 0.2.0). */
     private static final List<String> MEMORY_TOOL_NAMES = List.of("recall_memory", "persist_memory");
 
     private static void demoScopedMemory() {
@@ -31,7 +31,7 @@ public final class Example06_Memory {
 
         // Memory is process-local. Use a separate durable workflow or
         // application storage layer when memories must survive process restarts.
-        try (Memory store = new Memory()) {
+        try (Memory store = new Memory(new MemoryOptions())) {
             // 1. Store memories across different scopes
             String[][] memories = {
                 {"user_name", "Dr. Eleanor Vance", "user"},
@@ -89,7 +89,7 @@ public final class Example06_Memory {
         Files.writeString(demoAgentsFile,
             "# Project Conventions\n\n- All API endpoints must return ISO 8601 timestamps.\n- Use async def for all I/O calls.\n");
 
-        try (AgentsMd repoMem = new AgentsMd().withPath(demoAgentsFile.toString())) {
+        try (AgentsMd repoMem = new AgentsMd(new AgentsMdOptions().withPath(demoAgentsFile.toString()))) {
             System.out.println("1. Initial Loaded AGENTS.md:");
             System.out.println(repoMem.load());
 

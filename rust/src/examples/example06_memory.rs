@@ -12,7 +12,7 @@ use std::path::Path;
 use ish_harness::types::{
     AgentsMdAppendPitfallRequest, MemoryGetRequest, MemoryStoreRequest, ModelResponse, ToolCall,
 };
-use ish_harness::{Agent, AgentsMd, Memory};
+use ish_harness::{Agent, AgentsMd, AgentsMdOptions, Memory, MemoryOptions};
 use serde_json::json;
 
 use super::helpers::{object, scripted};
@@ -26,7 +26,7 @@ fn demo_scoped_memory() -> Result<(), Box<dyn Error>> {
 
     // Memory is process-local. Use a durable workflow or an application
     // storage layer when memories must survive process restarts.
-    let store = Memory::new();
+    let store = Memory::new(MemoryOptions::new())?;
 
     // 1. Store memories across different scopes
     for (key, content, scope) in [
@@ -108,7 +108,7 @@ fn demo_agents_md(directory: &Path) -> Result<(), Box<dyn Error>> {
         "# Project Conventions\n\n- All API endpoints must return ISO 8601 timestamps.\n- Use async def for all I/O calls.\n",
     )?;
 
-    let repo_mem = AgentsMd::new().path(demo_agents_file.to_string_lossy().into_owned());
+    let repo_mem = AgentsMd::new(AgentsMdOptions::new().path(demo_agents_file.to_string_lossy().into_owned()))?;
     println!("1. Initial Loaded AGENTS.md:");
     println!("{}", repo_mem.load()?);
 

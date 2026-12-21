@@ -25,7 +25,7 @@ func run10InterceptorsAndGuardrails() {
 			return fmt.Sprintf("Vault entry %v: restricted launch codes.", args["entry"]), nil
 		}}
 
-	metrics := &ish.Metrics{}
+	metrics := must(ish.NewMetrics())
 	defer metrics.Close()
 	var mu sync.Mutex
 	var events []string

@@ -101,7 +101,7 @@ public final class Example08_ApprovalGates {
 
     public static void main(String[] args) throws Exception {
         Path directory = Files.createTempDirectory("ish-approval-demo-");
-        try (Persistence persistence = new Persistence().withPath(directory.resolve("approval.db").toString())) {
+        try (Persistence persistence = new Persistence(new PersistenceOptions().withPath(directory.resolve("approval.db").toString()))) {
             demoApproval(persistence);
         } finally {
             deleteTree(directory);

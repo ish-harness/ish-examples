@@ -22,7 +22,7 @@ public final class Example11_CliCodingAgent {
             Files.writeString(workspace.resolve("AGENTS.md"), "# Coding Guidelines\nAlways verify bug fixes.\n");
             Files.writeString(workspace.resolve("math.py"), "def add(a: int, b: int) -> int:\n    return a - b\n");
 
-            try (Sandbox sandbox = new Sandbox().withRootDir(workspace.toString())) {
+            try (Sandbox sandbox = new Sandbox(new SandboxOptions().withRootDir(workspace.toString()))) {
                 System.out.println("1. Workspace AGENTS.md:");
                 System.out.println(sandbox.readFile("AGENTS.md"));
                 System.out.println("2. Original math.py:");

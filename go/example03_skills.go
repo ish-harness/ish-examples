@@ -34,7 +34,7 @@ func run03Skills() {
 	if skillsDir == "" {
 		panic(errors.New("python/skills directory not found"))
 	}
-	registry := &ish.Skills{}
+	registry := must(ish.NewSkills())
 	defer registry.Close()
 	must(registry.AddSearchPath(skillsDir))
 	listed := must(registry.List())
@@ -71,7 +71,7 @@ func run03Skills() {
 			return "Security audit pass: No injection or buffer vulnerabilities detected.", nil
 		}}
 
-	memory := &ish.Memory{}
+	memory := must(ish.NewMemory(ish.MemoryOptions{}))
 	defer memory.Close()
 	check(memory.Store("review_policy", "All pull requests must verify security invariants."))
 	activeReview := must(registry.Activate("code-review"))

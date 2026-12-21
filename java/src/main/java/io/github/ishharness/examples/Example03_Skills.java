@@ -70,7 +70,7 @@ public final class Example03_Skills {
                 Example03_Skills::securityAnalyst);
 
             // Memory is a Rust-backed object: as a member of the agent, Rust adds its prompt block and tools.
-            try (Memory memory = new Memory()) {
+            try (Memory memory = new Memory(new MemoryOptions())) {
                 memory.store("review_policy", "All pull requests must verify security invariants.");
                 var activeReview = registry.activate("code-review");
 

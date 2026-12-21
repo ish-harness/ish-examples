@@ -25,7 +25,7 @@ func demoScopedMemory() {
 
 	// Memory is process-local. Use a separate durable workflow or
 	// application storage layer when memories must survive process restarts.
-	store := &ish.Memory{}
+	store := must(ish.NewMemory(ish.MemoryOptions{}))
 	defer store.Close()
 
 	// 1. Store memories across different scopes
@@ -53,7 +53,7 @@ func demoScopedMemory() {
 
 	// 4. The Memory joins the agent: Rust adds its prompt block and its two tools; a scripted model uses the tools
 	fmt.Println("4. Attaching Rust-generated memory instructions and tools explicitly:")
-	// The tool list is no longer public in 0.2.0 (agent_tools is internal): these are the names Rust adds for a Memory.
+	// The tool list is no longer public since 0.2.0 (agent_tools is internal): these are the names Rust adds for a Memory.
 	fmt.Printf("   Agent tools: %s\n", strings.Join([]string{"recall_memory", "persist_memory"}, ", "))
 	agent := ish.Agent{
 		Name:         new("memory_assistant"),
@@ -81,7 +81,7 @@ func demoAgentsMd(directory string) {
 
 	// Write initial conventions
 	check(os.WriteFile(file, []byte("# Project Conventions\n\n- All API endpoints must return ISO 8601 timestamps.\n- Use async def for all I/O calls.\n"), 0o644))
-	repoMem := &ish.AgentsMd{Path: file}
+	repoMem := must(ish.NewAgentsMd(ish.AgentsMdOptions{Path: file}))
 	defer repoMem.Close()
 	fmt.Println("1. Initial Loaded AGENTS.md:")
 	fmt.Println(must(repoMem.Load()))

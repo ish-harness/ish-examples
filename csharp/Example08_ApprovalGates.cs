@@ -37,7 +37,7 @@ public static class Example08_ApprovalGates
         var directory = Directory.CreateTempSubdirectory("ish-approval-demo-");
         try
         {
-            using var persistence = new Persistence { Path = Path.Combine(directory.FullName, "approval.db") };
+            using var persistence = new Persistence(path: Path.Combine(directory.FullName, "approval.db"));
 
             // Scripted host model so the example runs offline. The approved re-run asks
             // for the same tool call again, then answers once the tool has run.

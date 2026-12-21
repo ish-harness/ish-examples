@@ -89,12 +89,12 @@ func serveMcp(server *ish.McpServer, tools []ish.Tool) (*http.Server, string) {
 
 func run04McpTools() {
 	fmt.Println("=== Example 04: Model Context Protocol (MCP) ===")
-	server := &ish.McpServer{ServerName: "sample-mcp-server", ServerVersion: "1.0.0"}
+	server := must(ish.NewMcpServer(ish.McpServerOptions{ServerName: "sample-mcp-server", ServerVersion: "1.0.0"}))
 	defer server.Close()
 	httpServer, url := serveMcp(server, mcpTools())
 	defer httpServer.Close()
 
-	mcp := &ish.McpClient{URL: &url}
+	mcp := must(ish.NewMcpClient(ish.McpClientOptions{URL: &url}))
 	defer mcp.Close()
 	fmt.Println("Remote MCP tools:")
 	for _, item := range must(mcp.Tools()) {

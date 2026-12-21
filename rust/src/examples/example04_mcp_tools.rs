@@ -11,7 +11,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use ish_harness::errors;
 use ish_harness::types::{McpTransportCallToolRequest, ModelResponse};
-use ish_harness::{Agent, Cancellation, McpClient, McpServer, Tool};
+use ish_harness::{
+    Agent, Cancellation, McpClient, McpClientOptions, McpServer, McpServerOptions, Tool,
+};
 use serde_json::{json, Value};
 
 use super::helpers::{scripted, tool_call, Args};
@@ -117,7 +119,7 @@ fn serve(
 
 /// The client side: list the served tools, call one directly, then let an agent use them.
 fn use_tools(port: u16) -> Result<(), Box<dyn Error>> {
-    let remote = McpClient::new().url(format!("http://127.0.0.1:{port}/mcp"));
+    let remote = McpClient::new(McpClientOptions::new().url(format!("http://127.0.0.1:{port}/mcp")))?;
     let outcome = (|| -> Result<(), Box<dyn Error>> {
         println!("Remote MCP tools:");
         for item in remote.tools()? {
@@ -152,9 +154,11 @@ fn use_tools(port: u16) -> Result<(), Box<dyn Error>> {
 
 pub fn run() -> Result<(), Box<dyn Error>> {
     println!("=== Example 04: Model Context Protocol (MCP) ===");
-    let server = McpServer::new()
-        .server_name("sample-mcp-server")
-        .server_version("1.0.0");
+    let server = McpServer::new(
+        McpServerOptions::new()
+            .server_name("sample-mcp-server")
+            .server_version("1.0.0"),
+    )?;
     let stock_price = Tool::new(
         "lookup_stock_price",
         "Fetch the latest stock price and ticker statistics.",

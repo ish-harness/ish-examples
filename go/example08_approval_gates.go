@@ -19,7 +19,7 @@ import (
 func run08ApprovalGates() {
 	directory := must(os.MkdirTemp("", "ish-approval-demo-"))
 	defer os.RemoveAll(directory)
-	persistence := &ish.Persistence{Path: filepath.Join(directory, "approval.db")}
+	persistence := must(ish.NewPersistence(ish.PersistenceOptions{Path: filepath.Join(directory, "approval.db")}))
 	defer persistence.Close()
 	demoApproval(persistence)
 }

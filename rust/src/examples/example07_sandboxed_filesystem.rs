@@ -12,7 +12,7 @@ use ish_harness::types::{
     ModelResponse, PermissionRule, PermissionsCheckRequest, SandboxEditFileRequest,
     SandboxGlobRequest, SandboxLsRequest,
 };
-use ish_harness::{Agent, CodeEvaluator, Permissions, Sandbox};
+use ish_harness::{Agent, CodeEvaluator, Permissions, PermissionsOptions, Sandbox, SandboxOptions};
 use serde_json::json;
 
 use super::helpers::{scripted, tool_call};
@@ -33,7 +33,7 @@ fn main_demo(sandbox_dir: &std::path::Path) -> Result<(), Box<dyn Error>> {
     println!("=== Example 07: Sandboxed Filesystem & Declarative Permissions ===");
 
     // 1. Create the sandbox; an agent given it gets the filesystem tools
-    let sandbox = Sandbox::new().root_dir(sandbox_dir.to_string_lossy().into_owned());
+    let sandbox = Sandbox::new(SandboxOptions::new().root_dir(sandbox_dir.to_string_lossy().into_owned()))?;
     println!(
         "1. Loaded {} filesystem tools: {}",
         FS_TOOLS.len(),
@@ -109,7 +109,7 @@ fn main_demo(sandbox_dir: &std::path::Path) -> Result<(), Box<dyn Error>> {
 
     // 10. Declarative Permission Rules
     println!("10. Testing declarative permission enforcement:");
-    let permissions = Permissions::new().rules([
+    let permissions = Permissions::new(PermissionsOptions::new().rules([
         PermissionRule::new()
             .paths([".env*", "secrets/**"])
             .operations(["*"])
@@ -118,7 +118,7 @@ fn main_demo(sandbox_dir: &std::path::Path) -> Result<(), Box<dyn Error>> {
             .paths(["*.json"])
             .operations(["read", "write"])
             .mode("allow"),
-    ]);
+    ]))?;
     let check = |path: &str| -> Result<bool, ish_harness::errors::Error> {
         Ok(permissions
             .check_with(path, PermissionsCheckRequest::new().operation("read"))?

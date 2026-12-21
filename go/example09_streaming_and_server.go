@@ -109,11 +109,7 @@ func demoNativeHTTPServer(agent ish.Agent) {
 				return nil, closing.Close()
 			}},
 	}
-	server := &ish.HttpServer{
-		Tools: tools,
-		Host:  "127.0.0.1",
-		Port:  new(0),
-	}
+	server := must(ish.NewHttpServer(tools, ish.HttpServerOptionsInit{Host: "127.0.0.1", Port: new(0)}))
 	defer server.Close()
 	started := must(server.Start())
 	base := fmt.Sprintf("http://127.0.0.1:%d", *started.Port)

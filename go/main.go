@@ -1,4 +1,4 @@
-// Runs one example by topic (01..11) or all of them; every example uses the ish 0.2.0 surface with no client.
+// Runs one example by topic (01..11) or all of them; every example uses the ish 0.2.1 surface with no client.
 package main
 
 import (

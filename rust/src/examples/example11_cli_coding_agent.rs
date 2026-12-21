@@ -6,7 +6,7 @@
 use std::error::Error;
 
 use ish_harness::types::ModelResponse;
-use ish_harness::{Agent, Sandbox};
+use ish_harness::{Agent, Sandbox, SandboxOptions};
 use serde_json::json;
 
 use super::helpers::{scripted, tool_call};
@@ -21,7 +21,7 @@ fn demo(workspace: &std::path::Path) -> Result<(), Box<dyn Error>> {
         "def add(a: int, b: int) -> int:\n    return a - b\n",
     )?;
 
-    let sandbox = Sandbox::new().root_dir(workspace.to_string_lossy().into_owned());
+    let sandbox = Sandbox::new(SandboxOptions::new().root_dir(workspace.to_string_lossy().into_owned()))?;
     println!("1. Workspace AGENTS.md:");
     println!("{}", sandbox.read_file("AGENTS.md")?);
     println!("2. Original math.py:");

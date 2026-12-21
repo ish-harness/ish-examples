@@ -10,7 +10,7 @@
 use std::error::Error;
 
 use ish_harness::types::{ModelResponse, SkillsListFilesRequest, ToolCall};
-use ish_harness::{Agent, Cancellation, Memory, Skills, Subagent, Tool};
+use ish_harness::{Agent, Cancellation, Memory, MemoryOptions, Skills, Subagent, Tool};
 use serde_json::json;
 
 use super::helpers::{object, scripted, Args};
@@ -25,7 +25,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
 
     // 1. Discover skills adhering to agentskills.io from disk
     let skills_dir = resolve_skills_dir().ok_or("the python/skills directory was not found")?;
-    let registry = Skills::new();
+    let registry = Skills::new()?;
     let skills_path = skills_dir.to_string_lossy().into_owned();
     registry.add_search_path(&skills_path)?;
 
@@ -95,7 +95,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     );
 
     // Memory is a Rust-backed object: as an Agent member, Rust adds its prompt block and tools to the run.
-    let memory = Memory::new();
+    let memory = Memory::new(MemoryOptions::new())?;
     memory.store(
         "review_policy",
         "All pull requests must verify security invariants.",

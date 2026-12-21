@@ -100,8 +100,8 @@ public final class Example09_StreamingAndServer {
                 return NullNode.instance;
             });
 
-        try (HttpServer server = new HttpServer(List.of(run, streamOpen, streamNext, streamClose))
-            .withHost("127.0.0.1").withPort(0L)) {
+        try (HttpServer server = new HttpServer(List.of(run, streamOpen, streamNext, streamClose),
+            new HttpServerOptionsInit().withHost("127.0.0.1").withPort(0L))) {
             long port = server.start().getPort();
             try {
                 HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();

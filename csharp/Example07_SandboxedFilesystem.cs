@@ -34,7 +34,7 @@ public static class Example07_SandboxedFilesystem
         Console.WriteLine("=== Example 07: Sandboxed Filesystem & Declarative Permissions ===");
 
         // 1. Create the sandbox; an agent given it gets the filesystem tools
-        using var sandbox = new Sandbox { RootDir = sandboxDir };
+        using var sandbox = new Sandbox(rootDir: sandboxDir);
         Console.WriteLine($"1. Loaded {FsTools.Length} filesystem tools: {string.Join(", ", FsTools)}");
 
         // 2. Write and Read a file
@@ -96,14 +96,11 @@ public static class Example07_SandboxedFilesystem
 
         // 10. Declarative Permission Rules
         Console.WriteLine("10. Testing declarative permission enforcement:");
-        using var permissions = new Permissions
-        {
-            Rules =
-            [
-                new() { Paths = [".env*", "secrets/**"], Operations = ["*"], Mode = "deny" },
-                new() { Paths = ["*.json"], Operations = ["read", "write"], Mode = "allow" },
-            ],
-        };
+        using var permissions = new Permissions(rules:
+        [
+            new() { Paths = [".env*", "secrets/**"], Operations = ["*"], Mode = "deny" },
+            new() { Paths = ["*.json"], Operations = ["read", "write"], Mode = "allow" },
+        ]);
         var allowed = (await permissions.CheckAsync("config.json", operation: "read")).Allowed == true ? "true" : "false";
         var denied = (await permissions.CheckAsync(".env.secret", operation: "read")).Allowed == true ? "true" : "false";
         Console.WriteLine($"   Check read on 'config.json': allowed={allowed}");

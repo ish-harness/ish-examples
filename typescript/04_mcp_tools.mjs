@@ -5,8 +5,12 @@
  * every request and builds every response), loads them back with an McpClient, calls one
  * directly, and then gives the same client to an agent (mcp_clients) backed by a scripted
  * host model. It runs without an API key.
+ *
+ * An McpClient connects when it is constructed, and construction blocks the thread, so the HTTP
+ * endpoint runs in a worker thread: the main thread constructs the client while the worker answers.
  */
 import { createServer } from "node:http";
+import { Worker, isMainThread, parentPort } from "node:worker_threads";
 import { Agent, McpClient, McpServer, Tool } from "ish-harness";
 import { nextReply } from "./helpers.mjs";
 
@@ -36,7 +40,9 @@ const TOOLS = [
   ),
 ];
 
-function startHttp(server) {
+/** The worker: serve the McpServer over HTTP and report the port to the main thread. */
+function serveInWorker() {
+  const server = new McpServer({ server_name: "sample-mcp-server", server_version: "1.0.0" });
   const http = createServer((request, response) => {
     const chunks = [];
     request.on("data", (chunk) => chunks.push(chunk));
@@ -53,16 +59,24 @@ function startHttp(server) {
       response.end(payload);
     });
   });
-  return new Promise((resolve) => http.listen(0, "127.0.0.1", () => resolve(http)));
+  http.listen(0, "127.0.0.1", () => parentPort?.postMessage(/** @type {any} */ (http.address()).port));
+  parentPort?.on("message", () => {
+    http.close();
+    server.close();
+    parentPort?.close();
+  });
 }
 
 async function main() {
   console.log("=== Example 04: Model Context Protocol (MCP) ===");
-  const server = new McpServer({ server_name: "sample-mcp-server", server_version: "1.0.0" });
-  const http = await startHttp(server);
+  const worker = new Worker(new URL(import.meta.url));
+  const port = await new Promise((resolve, reject) => {
+    worker.once("message", resolve);
+    worker.once("error", reject);
+  });
   let mcp = null;
   try {
-    mcp = new McpClient({ url: `http://127.0.0.1:${http.address().port}/mcp` });
+    mcp = new McpClient({ url: `http://127.0.0.1:${port}/mcp` });
     const tools = /** @type {any[]} */ (await mcp.toolsAsync());
     console.log("Remote MCP tools:");
     for (const item of tools) console.log(`- ${item.name}: ${item.description}`);
@@ -85,12 +99,17 @@ async function main() {
     console.log(`Agent response: ${result.content}`);
   } finally {
     if (mcp !== null) await mcp.closeAsync();
-    await new Promise((resolve) => http.close(resolve));
-    server.close();
+    const exited = new Promise((resolve) => worker.once("exit", resolve));
+    worker.postMessage("stop");
+    await exited;
   }
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+if (isMainThread) {
+  main().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+} else {
+  serveInWorker();
+}
