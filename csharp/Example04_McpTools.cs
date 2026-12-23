@@ -92,7 +92,7 @@ public static class Example04_McpTools
             }
 
             var direct = await mcp.CallToolAsync("lookup_stock_price", arguments: new JsonObject { ["symbol"] = "AAPL" });
-            Console.WriteLine($"Direct MCP call: {direct}");
+            Console.WriteLine($"Direct MCP call: {direct.Text}");
 
             var model = Scripted(
                 Calls(Call("call_1", "lookup_stock_price", new { symbol = "GOOG" })),

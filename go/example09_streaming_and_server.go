@@ -40,7 +40,10 @@ func demoInProcessStreaming(agent ish.Agent) {
 	tokenCount := 0
 	stream := must(agent.Stream(prompt))
 	defer stream.Close()
-	for event := range stream.Events() {
+	for event, err := range stream.Events() {
+		if err != nil {
+			panic(err)
+		}
 		data, _ := event.Data.(map[string]any)
 		switch event.EventType {
 		case "token":

@@ -134,7 +134,7 @@ fn use_tools(port: u16) -> Result<(), Box<dyn Error>> {
             "lookup_stock_price",
             McpTransportCallToolRequest::new().arguments(json!({"symbol": "AAPL"})),
         )?;
-        println!("Direct MCP call: {direct}");
+        println!("Direct MCP call: {}", direct.text);
 
         let agent = Agent::new()
             .name("stock_helper")

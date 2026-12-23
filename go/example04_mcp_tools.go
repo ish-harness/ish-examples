@@ -103,7 +103,7 @@ func run04McpTools() {
 	}
 
 	direct := must(mcp.CallToolWith("lookup_stock_price", types.McpTransportCallToolRequest{Arguments: map[string]any{"symbol": "AAPL"}}))
-	fmt.Printf("Direct MCP call: %s\n", direct)
+	fmt.Printf("Direct MCP call: %s\n", direct.Text)
 
 	agent := ish.Agent{
 		Name:         new("stock_helper"),

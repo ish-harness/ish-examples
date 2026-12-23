@@ -82,7 +82,7 @@ async function main() {
     for (const item of tools) console.log(`- ${item.name}: ${item.description}`);
 
     const direct = await mcp.callToolAsync("lookup_stock_price", { arguments: { symbol: "AAPL" } });
-    console.log(`Direct MCP call: ${direct}`);
+    console.log(`Direct MCP call: ${direct.text}`);
 
     const replies = [
       { tool_calls: [{ id: "call_2", name: "lookup_stock_price", arguments: { symbol: "GOOG" } }] },

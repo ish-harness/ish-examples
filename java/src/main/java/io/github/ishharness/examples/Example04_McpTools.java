@@ -76,9 +76,9 @@ public final class Example04_McpTools {
                     System.out.println("- " + item.path("name").asText() + ": " + item.path("description").asText());
                 }
 
-                String direct = mcp.callTool("lookup_stock_price",
+                var direct = mcp.callTool("lookup_stock_price",
                     new McpTransportCallToolRequest().withArguments(node(Map.of("symbol", "AAPL"))));
-                System.out.println("Direct MCP call: " + direct);
+                System.out.println("Direct MCP call: " + direct.getText());
 
                 var model = scripted(
                     calls(call("call_1", "lookup_stock_price", Map.of("symbol", "GOOG"))),
