@@ -114,6 +114,20 @@
                             <mainClass>io.github.ishharness.examples.Example11_CliCodingAgent</mainClass>
                         </configuration>
                     </execution>
+                    <execution>
+                        <id>12_sessions</id>
+                        <goals><goal>java</goal></goals>
+                        <configuration>
+                            <mainClass>io.github.ishharness.examples.Example12_Sessions</mainClass>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>13_container</id>
+                        <goals><goal>java</goal></goals>
+                        <configuration>
+                            <mainClass>io.github.ishharness.examples.Example13_Container</mainClass>
+                        </configuration>
+                    </execution>
                 </executions>
             </plugin>
         </plugins>

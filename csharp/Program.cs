@@ -43,7 +43,7 @@ class Program
                 return 0;
             }
         }
-        Console.Error.WriteLine($"Unknown topic '{topic}'. Use 01..11 or all.");
+        Console.Error.WriteLine($"Unknown topic '{topic}'. Use 01..13 or all.");
         return 1;
     }
 }

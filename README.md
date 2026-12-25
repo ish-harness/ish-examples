@@ -183,7 +183,7 @@ See the [ish-harness README](https://github.com/ish-harness/ish-harness#control-
 
 Example 12 opens and closes a stored session without calling a model. Example 13 writes and reads
 a file in a local container. It requires Docker or Podman and may download `python:3.12-slim`.
-Network access inside the container is off by default. ish provides no cloud service.
+Example 12 uses read-only mode. Network access inside the container is off by default. ish provides no cloud service.
 The sandbox has not been tested against deliberate breakout attempts.
 
 For Python and TypeScript run `python python/12_sessions.py` or
