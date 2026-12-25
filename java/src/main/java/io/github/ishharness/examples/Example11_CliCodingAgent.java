@@ -30,9 +30,9 @@ public final class Example11_CliCodingAgent {
 
                 System.out.println("3. Agent fixing math.py with the sandbox tools");
                 var model = scripted(
-                    calls(call("call_1", "read_file", Map.of("path", "AGENTS.md"))),
-                    calls(call("call_2", "edit_file", Map.of("path", "math.py", "target", "return a - b", "replacement", "return a + b"))),
-                    calls(call("call_3", "read_file", Map.of("path", "math.py"))),
+                    calls(call("call_1", "read", Map.of("path", "AGENTS.md"))),
+                    calls(call("call_2", "edit", Map.of("path", "math.py", "old_string", "return a - b", "new_string", "return a + b"))),
+                    calls(call("call_3", "read", Map.of("path", "math.py"))),
                     reply("Fixed add() in math.py and verified the change."));
                 var agent = new Agent()
                     .withName("cli_coding_agent")

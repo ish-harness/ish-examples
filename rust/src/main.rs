@@ -32,9 +32,11 @@ fn main() {
         "11" | "11_coding" | "11_cli_coding_agent" | "coding" => {
             examples::run_11_cli_coding_agent()
         }
+        "12" | "12_sessions" => examples::run_12_sessions(),
+        "13" | "13_container" => examples::run_13_container(),
         "all" => examples::run_all(),
         other => {
-            eprintln!("Unknown topic '{other}'. Use 01..11 or all.");
+            eprintln!("Unknown topic '{other}'. Use 01..13 or all.");
             process::exit(1);
         }
     };

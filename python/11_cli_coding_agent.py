@@ -45,9 +45,9 @@ async def main() -> None:
             instructions="You are a coding agent. Follow the workspace guidelines and verify every fix.",
             sandbox=sandbox,
             async_model_handler=scripted(
-                {"tool_calls": [{"id": "call_1", "name": "read_file", "arguments": {"path": "AGENTS.md"}}]},
-                {"tool_calls": [{"id": "call_2", "name": "edit_file", "arguments": {"path": "math.py", "target": "return a - b", "replacement": "return a + b"}}]},
-                {"tool_calls": [{"id": "call_3", "name": "read_file", "arguments": {"path": "math.py"}}]},
+                {"tool_calls": [{"id": "call_1", "name": "read", "arguments": {"path": "AGENTS.md"}}]},
+                {"tool_calls": [{"id": "call_2", "name": "edit", "arguments": {"path": "math.py", "old_string": "return a - b", "new_string": "return a + b"}}]},
+                {"tool_calls": [{"id": "call_3", "name": "read", "arguments": {"path": "math.py"}}]},
                 {"content": "Fixed add() in math.py and verified the change."},
             ),
         )

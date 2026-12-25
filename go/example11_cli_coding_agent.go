@@ -33,9 +33,9 @@ func run11CliCodingAgent() {
 		Instructions: new("You are a coding agent. Follow the workspace guidelines and verify every fix."),
 		Sandbox:      sandbox,
 		ModelHandler: scripted(
-			callsReply(call("call_1", "read_file", map[string]any{"path": "AGENTS.md"})),
-			callsReply(call("call_2", "edit_file", map[string]any{"path": "math.py", "target": "return a - b", "replacement": "return a + b"})),
-			callsReply(call("call_3", "read_file", map[string]any{"path": "math.py"})),
+			callsReply(call("call_1", "read", map[string]any{"path": "AGENTS.md"})),
+			callsReply(call("call_2", "edit", map[string]any{"path": "math.py", "old_string": "return a - b", "new_string": "return a + b"})),
+			callsReply(call("call_3", "read", map[string]any{"path": "math.py"})),
 			reply("Fixed add() in math.py and verified the change."),
 		),
 	}

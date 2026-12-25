@@ -30,6 +30,8 @@ Each language has one standalone example per topic. Every example number does th
 | 09 | Streaming & server policy | `09_streaming_and_server.py` | `09_streaming_and_server.mjs` |
 | 10 | Lifecycle callbacks, guardrails & metrics | `10_interceptors_and_guardrails.py` | `10_interceptors_and_guardrails.mjs` |
 | 11 | Sandboxed workspace editing | `11_cli_coding_agent.py` | `11_cli_coding_agent.mjs` |
+| 12 | Stored sessions | `12_sessions.py` | `12_sessions.mjs` |
+| 13 | Local container sandbox | `13_container.py` | `13_container.mjs` |
 
 The other languages use the same numbering and file name pattern:
 
@@ -72,7 +74,7 @@ None are needed. Every example runs offline against a scripted host model or a l
 
 ## Native library
 
-Every SDK calls the shared Rust core (`libish_core`, C ABI 4.0). The Python wheels, the npm package, the NuGet package and the Java jar bundle it, the Go module loads it from per-platform modules (`sdks/go/native/<platform>`, pulled in by `go mod tidy`), and the Rust crate links the core directly. No example needs `ISH_NATIVE_LIBRARY`; the Rust crate refuses it with `invalid_argument`.
+Every SDK calls the shared Rust core (`libish_core`, C ABI 6.0). The Python wheels, the npm package, the NuGet package and the Java jar bundle it, the Go module loads it from per-platform modules (`sdks/go/native/<platform>`, pulled in by `go mod tidy`), and the Rust crate links the core directly. No example needs `ISH_NATIVE_LIBRARY`; the Rust crate refuses it with `invalid_argument`.
 
 ---
 
@@ -175,3 +177,15 @@ The Go module resolves the native library through its per-platform modules, so n
 Every SDK can start the optional ISH control plane (an HTTP/SSE service) in-process through `ControlPlaneServer`. Port 0 binds a free port; the admin API key needs at least 32 characters, and Rust generates one when none is given.
 
 See the [ish-harness README](https://github.com/ish-harness/ish-harness#control-plane-ish-server) for a snippet in each language.
+
+
+## Sessions and containers
+
+Example 12 opens and closes a stored session without calling a model. Example 13 writes and reads
+a file in a local container. It requires Docker or Podman and may download `python:3.12-slim`.
+Network access inside the container is off by default. ish provides no cloud service.
+The sandbox has not been tested against deliberate breakout attempts.
+
+For Python and TypeScript run `python python/12_sessions.py` or
+`node typescript/12_sessions.mjs`, and use 13 in place of 12 for the container example.
+The Go, C#, Java and Rust runners accept `12` and `13` as topic names.

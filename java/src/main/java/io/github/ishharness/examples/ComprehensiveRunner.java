@@ -73,6 +73,14 @@ public final class ComprehensiveRunner {
             case "coding":
                 Example11_CliCodingAgent.main(exampleArgs);
                 break;
+            case "12":
+            case "12_sessions":
+                Example12_Sessions.main(exampleArgs);
+                break;
+            case "13":
+            case "13_container":
+                Example13_Container.main(exampleArgs);
+                break;
             case "all":
             default:
                 Example01_Quickstart.main(exampleArgs);
@@ -96,6 +104,8 @@ public final class ComprehensiveRunner {
                 Example10_InterceptorsAndGuardrails.main(exampleArgs);
                 System.out.println();
                 Example11_CliCodingAgent.main(exampleArgs);
+                Example12_Sessions.main(exampleArgs);
+                Example13_Container.main(exampleArgs);
                 break;
         }
 

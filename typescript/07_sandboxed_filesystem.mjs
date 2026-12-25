@@ -15,7 +15,7 @@ import { Agent, CodeEvaluator, Permissions, Sandbox } from "ish-harness";
 import { nextReply } from "./helpers.mjs";
 
 // The filesystem tools Rust adds when an agent takes a Sandbox.
-const FS_TOOLS = ["read_file", "write_file", "edit_file", "delete", "ls", "glob", "grep", "execute"];
+const FS_TOOLS = ["read", "write", "edit", "delete", "ls", "glob", "grep", "bash"];
 
 function scripted(...responses) {
   const replies = [...responses];
@@ -67,8 +67,8 @@ async function main(sandboxDir) {
     instructions: "You manage files inside the sandbox.",
     sandbox,
     async_model_handler: scripted(
-      { tool_calls: [{ id: "call_1", name: "write_file", arguments: { path: "notes.txt", content: "Written by the agent." } }] },
-      { tool_calls: [{ id: "call_2", name: "read_file", arguments: { path: "notes.txt" } }] },
+      { tool_calls: [{ id: "call_1", name: "write", arguments: { path: "notes.txt", content: "Written by the agent." } }] },
+      { tool_calls: [{ id: "call_2", name: "read", arguments: { path: "notes.txt" } }] },
       { content: "I saved and re-read notes.txt." },
     ),
   });

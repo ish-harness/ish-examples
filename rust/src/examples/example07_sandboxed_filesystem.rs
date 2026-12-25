@@ -19,14 +19,14 @@ use super::helpers::{scripted, tool_call};
 
 /// The filesystem tools Rust gives an agent that has the Sandbox as a member.
 const FS_TOOLS: [&str; 8] = [
-    "read_file",
-    "write_file",
-    "edit_file",
+    "read",
+    "write",
+    "edit",
     "delete",
     "ls",
     "glob",
     "grep",
-    "execute",
+    "bash",
 ];
 
 fn main_demo(sandbox_dir: &std::path::Path) -> Result<(), Box<dyn Error>> {
@@ -91,10 +91,10 @@ fn main_demo(sandbox_dir: &std::path::Path) -> Result<(), Box<dyn Error>> {
         .model_handler(scripted([
             tool_call(
                 "call_1",
-                "write_file",
+                "write",
                 json!({"path": "notes.txt", "content": "Written by the agent."}),
             ),
-            tool_call("call_2", "read_file", json!({"path": "notes.txt"})),
+            tool_call("call_2", "read", json!({"path": "notes.txt"})),
             ModelResponse::new().content("I saved and re-read notes.txt."),
         ]));
     let result = agent.run("Save a note and read it back.")?;

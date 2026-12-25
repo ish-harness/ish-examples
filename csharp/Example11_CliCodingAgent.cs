@@ -30,9 +30,9 @@ public static class Example11_CliCodingAgent
 
             Console.WriteLine("3. Agent fixing math.py with the sandbox tools");
             var model = Scripted(
-                Calls(Call("call_1", "read_file", new { path = "AGENTS.md" })),
-                Calls(Call("call_2", "edit_file", new { path = "math.py", target = "return a - b", replacement = "return a + b" })),
-                Calls(Call("call_3", "read_file", new { path = "math.py" })),
+                Calls(Call("call_1", "read", new { path = "AGENTS.md" })),
+                Calls(Call("call_2", "edit", new { path = "math.py", old_string = "return a - b", new_string = "return a + b" })),
+                Calls(Call("call_3", "read", new { path = "math.py" })),
                 Reply("Fixed add() in math.py and verified the change."));
             var agent = new Agent
             {

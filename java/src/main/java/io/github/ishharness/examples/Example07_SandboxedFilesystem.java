@@ -24,7 +24,7 @@ import java.util.Map;
 public final class Example07_SandboxedFilesystem {
     /** The tools Rust adds to an agent that has a Sandbox member (agent_tools is internal since 0.2.0). */
     private static final List<String> SANDBOX_TOOL_NAMES =
-        List.of("read_file", "write_file", "edit_file", "delete", "ls", "glob", "grep", "execute");
+        List.of("read", "write", "edit", "delete", "ls", "glob", "grep", "bash");
 
     private static void run(Path sandboxDir) {
         System.out.println("=== Example 07: Sandboxed Filesystem & Declarative Permissions ===");
@@ -67,8 +67,8 @@ public final class Example07_SandboxedFilesystem {
             // 8. An agent drives the same tools through a scripted host model
             System.out.println("8. Agent using the filesystem tools:");
             var model = scripted(
-                calls(call("call_1", "write_file", Map.of("path", "notes.txt", "content", "Written by the agent."))),
-                calls(call("call_2", "read_file", Map.of("path", "notes.txt"))),
+                calls(call("call_1", "write", Map.of("path", "notes.txt", "content", "Written by the agent."))),
+                calls(call("call_2", "read", Map.of("path", "notes.txt"))),
                 reply("I saved and re-read notes.txt."));
             var agent = new Agent()
                 .withName("file_assistant")

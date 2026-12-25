@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 from ish import Agent, CodeEvaluator, Permissions, Sandbox
 
 # The filesystem tools Rust adds to an agent given a Sandbox (the catalog of the internal sandbox.tools operation).
-FS_TOOLS = ("read_file", "write_file", "edit_file", "delete", "ls", "glob", "grep", "execute")
+FS_TOOLS = ("read", "write", "edit", "delete", "ls", "glob", "grep", "bash")
 
 
 def scripted(*responses):
@@ -71,8 +71,8 @@ async def main(sandbox_dir: Path):
         instructions="You manage files inside the sandbox.",
         sandbox=sandbox,
         async_model_handler=scripted(
-            {"tool_calls": [{"id": "call_1", "name": "write_file", "arguments": {"path": "notes.txt", "content": "Written by the agent."}}]},
-            {"tool_calls": [{"id": "call_2", "name": "read_file", "arguments": {"path": "notes.txt"}}]},
+            {"tool_calls": [{"id": "call_1", "name": "write", "arguments": {"path": "notes.txt", "content": "Written by the agent."}}]},
+            {"tool_calls": [{"id": "call_2", "name": "read", "arguments": {"path": "notes.txt"}}]},
             {"content": "I saved and re-read notes.txt."},
         ),
     )

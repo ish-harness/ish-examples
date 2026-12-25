@@ -23,7 +23,7 @@ func run07SandboxedFilesystem() {
 	sandbox := must(ish.NewSandbox(ish.SandboxOptions{RootDir: &directory}))
 	defer sandbox.Close()
 	// The tool list is no longer public since 0.2.0 (agent_tools is internal): these are the tools Rust adds for a Sandbox.
-	names := []string{"read_file", "write_file", "edit_file", "delete", "ls", "glob", "grep", "execute"}
+	names := []string{"read", "write", "edit", "delete", "ls", "glob", "grep", "bash"}
 	fmt.Printf("1. Loaded %d filesystem tools: %s\n", len(names), strings.Join(names, ", "))
 
 	// 2. Write and Read a file
@@ -61,8 +61,8 @@ func run07SandboxedFilesystem() {
 		Instructions: new("You manage files inside the sandbox."),
 		Sandbox:      sandbox,
 		ModelHandler: scripted(
-			callsReply(call("call_1", "write_file", map[string]any{"path": "notes.txt", "content": "Written by the agent."})),
-			callsReply(call("call_2", "read_file", map[string]any{"path": "notes.txt"})),
+			callsReply(call("call_1", "write", map[string]any{"path": "notes.txt", "content": "Written by the agent."})),
+			callsReply(call("call_2", "read", map[string]any{"path": "notes.txt"})),
 			reply("I saved and re-read notes.txt."),
 		),
 	}

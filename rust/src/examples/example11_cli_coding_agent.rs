@@ -35,13 +35,13 @@ fn demo(workspace: &std::path::Path) -> Result<(), Box<dyn Error>> {
         )
         .sandbox(&sandbox)
         .model_handler(scripted([
-            tool_call("call_1", "read_file", json!({"path": "AGENTS.md"})),
+            tool_call("call_1", "read", json!({"path": "AGENTS.md"})),
             tool_call(
                 "call_2",
-                "edit_file",
-                json!({"path": "math.py", "target": "return a - b", "replacement": "return a + b"}),
+                "edit",
+                json!({"path": "math.py", "old_string": "return a - b", "new_string": "return a + b"}),
             ),
-            tool_call("call_3", "read_file", json!({"path": "math.py"})),
+            tool_call("call_3", "read", json!({"path": "math.py"})),
             ModelResponse::new().content("Fixed add() in math.py and verified the change."),
         ]));
     let result = agent.run("Fix the bug in math.py.")?;

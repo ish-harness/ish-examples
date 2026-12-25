@@ -19,6 +19,8 @@ class Program
         ("09_streaming_and_server", Example09_StreamingAndServer.RunAsync),
         ("10_interceptors_and_guardrails", Example10_InterceptorsAndGuardrails.RunAsync),
         ("11_cli_coding_agent", Example11_CliCodingAgent.RunAsync),
+        ("12_sessions", Example12_Sessions.RunAsync),
+        ("13_container", Example13_Container.RunAsync),
     ];
 
     static async Task<int> Main(string[] args)

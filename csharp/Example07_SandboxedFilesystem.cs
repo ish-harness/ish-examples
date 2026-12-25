@@ -14,7 +14,7 @@ namespace Ish.Examples;
 public static class Example07_SandboxedFilesystem
 {
     // The filesystem tools Rust adds to an agent given a Sandbox (the catalog of the internal sandbox.tools operation).
-    private static readonly string[] FsTools = ["read_file", "write_file", "edit_file", "delete", "ls", "glob", "grep", "execute"];
+    private static readonly string[] FsTools = ["read", "write", "edit", "delete", "ls", "glob", "grep", "bash"];
 
     public static async Task RunAsync()
     {
@@ -74,8 +74,8 @@ public static class Example07_SandboxedFilesystem
         // 8. An agent drives the same tools through a scripted host model
         Console.WriteLine("8. Agent using the filesystem tools:");
         var model = Scripted(
-            Calls(Call("call_1", "write_file", new { path = "notes.txt", content = "Written by the agent." })),
-            Calls(Call("call_2", "read_file", new { path = "notes.txt" })),
+            Calls(Call("call_1", "write", new { path = "notes.txt", content = "Written by the agent." })),
+            Calls(Call("call_2", "read", new { path = "notes.txt" })),
             Reply("I saved and re-read notes.txt."));
         var agent = new Agent
         {
