@@ -10,5 +10,9 @@ func run12Sessions() {
 	mode := types.SessionModeReadonly
 	session := must((ish.Agent{}).StartSessionWith(types.AgentSessionOptions{Mode: &mode}))
 	defer func() { check(session.Close()) }()
-	fmt.Println("Session:", must(session.ID()))
+	opened := "no"
+	if must(session.ID()) != "" { // the id names the stored session; it differs on every run
+		opened = "yes"
+	}
+	fmt.Println("Session opened:", opened)
 }

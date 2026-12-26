@@ -3,6 +3,7 @@ from ish import Agent
 
 session = Agent().start_session(mode="readonly")
 try:
-    print("Session:", session.id())
+    session_id = session.id()  # names the stored session; it differs on every run
+    print("Session opened:", "yes" if session_id else "no")
 finally:
     session.close()

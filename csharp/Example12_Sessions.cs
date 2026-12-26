@@ -10,7 +10,8 @@ public static class Example12_Sessions
     public static Task RunAsync()
     {
         using var session = new Agent().StartSession(mode: SessionMode.Readonly);
-        Console.WriteLine($"Session: {session.Id()}");
+        var sessionId = session.Id(); // names the stored session; it differs on every run
+        Console.WriteLine($"Session opened: {(string.IsNullOrEmpty(sessionId) ? "no" : "yes")}");
         return Task.CompletedTask;
     }
 }
