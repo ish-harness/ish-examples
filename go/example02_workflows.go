@@ -110,7 +110,7 @@ func runControlFlowExample() {
 	must(graph.AddNode("right", step(func(map[string]any) any { return map[string]any{"ordered": []any{"right"}, "sum": 2} })))
 	must(graph.AddNodeWith("join", noop, types.WorkflowGraphAddNodeRequest{Join: true}))
 	must(graph.AddNodeWith("map", step(func(state map[string]any) any { return state["item"] }),
-		types.WorkflowGraphAddNodeRequest{Kind: new(types.NodeKindMapFanOut), ItemsPath: "items", OutputKey: "mapped", MaxConcurrency: new(2)}))
+		types.WorkflowGraphAddNodeRequest{Kind: new(types.NodeKindMapFanOut), ItemsPath: "items", OutputKey: new("mapped"), MaxConcurrency: new(2)}))
 	must(graph.AddNodeWith("draft", step(func(state map[string]any) any {
 		return map[string]any{"score": number(state["score"]) + 0.5}
 	}), types.WorkflowGraphAddNodeRequest{MaxVisits: new(4)}))

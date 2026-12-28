@@ -42,7 +42,7 @@ func demoScopedMemory() {
 	// 2. Retrieve memories by key
 	fmt.Println("2. Direct memory recall by key:")
 	for _, key := range []string{"user_name", "preferred_format"} {
-		fmt.Printf("   user:%s -> '%s'\n", key, *must(store.GetWith(key, types.MemoryGetRequest{Scope: "user"})))
+		fmt.Printf("   user:%s -> '%s'\n", key, *must(store.GetWith(key, types.MemoryGetRequest{Scope: new("user")})))
 	}
 
 	// 3. Substring search across all scopes
@@ -72,7 +72,7 @@ func demoScopedMemory() {
 	result := must(agent.Run(prompt))
 	fmt.Printf("   Assistant: %s\n", result.Content)
 	fmt.Printf("   Tool calls: %d\n", result.ToolCallsCount)
-	fmt.Printf("   Memory persisted by the agent: %s\n", *must(store.GetWith("last_question", types.MemoryGetRequest{Scope: "thread"})))
+	fmt.Printf("   Memory persisted by the agent: %s\n", *must(store.GetWith("last_question", types.MemoryGetRequest{Scope: new("thread")})))
 }
 
 func demoAgentsMd(directory string) {
