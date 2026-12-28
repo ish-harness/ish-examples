@@ -2,7 +2,7 @@
 
 Demonstrates:
 - A bounded Sandbox that prevents path traversal attacks
-- Built-in filesystem tools: read_file, write_file, edit_file, delete, ls, glob, grep, execute,
+- Built-in filesystem tools: read, write, edit, delete, ls, glob, grep, bash,
   which Rust adds to an Agent given the sandbox member
 - An agent that drives those tools through a scripted host model (async_model_handler)
 - In-process mathematical and data-transformation evaluation (CodeEvaluator.eval)

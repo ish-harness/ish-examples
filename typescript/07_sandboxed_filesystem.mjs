@@ -3,7 +3,7 @@
  *
  * Demonstrates:
  * - A bounded Sandbox that prevents path traversal attacks
- * - Built-in filesystem tools: read_file, write_file, edit_file, delete, ls, glob, grep, execute
+ * - Built-in filesystem tools: read, write, edit, delete, ls, glob, grep, bash
  * - An agent that takes the Sandbox and drives those tools through a scripted host model
  * - In-process mathematical and data-transformation evaluation (CodeEvaluator.eval)
  * - Declarative permission rules (Permissions; allow/deny policies with glob matching)

@@ -14,7 +14,7 @@ Examples are organized by language SDK:
 - `rust/`: Native Rust examples importing `ish-harness`.
 - `go/`: Go examples using the `ish` package.
 - `csharp/`: .NET / C# examples.
-- `java/`: Java examples using Foreign Function & Memory (FFM) / JNA.
+- `java/`: Java examples using Foreign Function & Memory (FFM).
 
 ---
 
@@ -24,7 +24,7 @@ Examples are organized by language SDK:
    - Each example should demonstrate one or two core concepts (e.g., tool offloading, Blackboard CAS concurrency, durable workflow retries, subagent scatter-gather).
    - Keep external dependencies to a minimum.
 2. **README Instructions**:
-   - Every example folder must contain a `README.md` explaining:
+   - The root `README.md` explains, for each example:
      - What the example does.
      - Prerequisites and environment variables (e.g., `OPENAI_API_KEY`, native library path).
      - Exact run command (e.g., `python main.py`, `npm start`, `cargo run`).

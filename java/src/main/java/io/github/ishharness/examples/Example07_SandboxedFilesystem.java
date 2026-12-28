@@ -14,7 +14,7 @@ import java.util.Map;
  *
  * <ul>
  *   <li>A bounded Sandbox that prevents path traversal attacks
- *   <li>Built-in filesystem tools: read_file, write_file, edit_file, delete, ls, glob, grep, execute
+ *   <li>Built-in filesystem tools: read, write, edit, delete, ls, glob, grep, bash
  *   <li>An agent that has the sandbox as a member (Rust adds those tools) and drives them through a
  *       scripted host model
  *   <li>In-process mathematical and data-transformation evaluation (CodeEvaluator.eval, static)

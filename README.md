@@ -8,7 +8,7 @@ ISH is a Rust-powered runtime for tool-using AI agents and durable workflows. Ev
 
 - [ISH documentation](https://ish-harness.github.io/)
 - [ish-harness](https://github.com/ish-harness/ish-harness): the runtime and SDKs
-- [ish-code](https://github.com/ish-harness/ish-code): the CLI coding agent
+- [`ish code`](https://github.com/ish-harness/ish-harness): the CLI coding agent, part of the `ish` binary in ish-harness
 - [ish-benchmarks](https://github.com/ish-harness/ish-benchmarks): benchmark methods and results
 
 ---
@@ -74,7 +74,7 @@ None are needed. Every example runs offline against a scripted host model or a l
 
 ## Native library
 
-Every SDK calls the shared Rust core (`libish_core`, C ABI 6.0). The Python wheels, the npm package, the NuGet package and the Java jar bundle it, the Go module loads it from per-platform modules (`sdks/go/native/<platform>`, pulled in by `go mod tidy`), and the Rust crate links the core directly. No example needs `ISH_NATIVE_LIBRARY`; the Rust crate refuses it with `invalid_argument`.
+Every SDK calls the shared Rust core (`libish_core`, C ABI 6.0). The Python wheels, the npm package, the NuGet package and the Java jar bundle it, the Go module loads it from per-platform modules (`sdks/go/native/<platform>`, pulled in by `go mod tidy`), and the Rust crate links the core directly and loads no library. No example needs `ISH_NATIVE_LIBRARY`.
 
 ---
 
@@ -101,6 +101,8 @@ python python/08_approval_gates.py
 python python/09_streaming_and_server.py
 python python/10_interceptors_and_guardrails.py
 python python/11_cli_coding_agent.py
+python python/12_sessions.py
+python python/13_container.py  # requires Docker or Podman
 ```
 
 ---
@@ -122,6 +124,8 @@ node typescript/08_approval_gates.mjs
 node typescript/09_streaming_and_server.mjs
 node typescript/10_interceptors_and_guardrails.mjs
 node typescript/11_cli_coding_agent.mjs
+node typescript/12_sessions.mjs
+node typescript/13_container.mjs  # requires Docker or Podman
 ```
 
 ---
