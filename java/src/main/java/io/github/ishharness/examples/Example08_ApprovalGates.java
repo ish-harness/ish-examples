@@ -72,6 +72,9 @@ public final class Example08_ApprovalGates {
             System.out.println("Agent answered without approval: " + res.getContent());
         } catch (ApprovalRequiredError gate) {
             var details = gate.getDetails();
+            if (details == null || details.getSnapshotId() == null || details.getAction() == null) {
+                throw gate;
+            }
             savedSnapshotId = details.getSnapshotId();
             savedAction = details.getAction();
             System.out.println("1. Approval gate triggered");

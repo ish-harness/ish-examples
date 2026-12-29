@@ -73,7 +73,8 @@ async def demo_approval(persistence: Persistence):
         print(f"Agent answered without approval: {res.content}")
     except errors.ApprovalRequiredError as gate:
         details = gate.details
-        assert details is not None and details.snapshot_id is not None and details.action is not None
+        if details is None or details.snapshot_id is None or details.action is None:
+            raise
         saved_snapshot_id = details.snapshot_id
         saved_action = details.action
         print("1. Approval gate triggered")

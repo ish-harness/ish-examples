@@ -67,7 +67,7 @@ public static class Example08_ApprovalGates
                 var res = await agent.RunAsync(prompt);
                 Console.WriteLine($"Agent answered without approval: {res.Content}");
             }
-            catch (ApprovalRequiredError gate)
+            catch (ApprovalRequiredError gate) when (gate.Details is { SnapshotId: not null, Action: not null })
             {
                 var details = gate.Details!;
                 savedSnapshotId = details.SnapshotId;

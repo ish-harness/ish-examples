@@ -67,7 +67,7 @@ func demoApproval(persistence *ish.Persistence) {
 	res, err := agent.Run(prompt)
 	gate, gated := errors.AsType[*isherrors.ApprovalRequiredError](err)
 	switch {
-	case gated:
+	case gated && gate.Details != nil && gate.Details.SnapshotID != nil && gate.Details.Action != nil:
 		details := gate.Details
 		savedSnapshotID = *details.SnapshotID
 		savedAction = details.Action

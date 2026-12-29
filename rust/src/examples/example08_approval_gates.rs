@@ -75,7 +75,9 @@ fn demo_approval(persistence: &Persistence) -> Result<(), Box<dyn Error>> {
             None
         }
         Err(errors::Error::ApprovalRequired(error)) => {
-            let details = error.details;
+            let Some(details) = error.details.clone() else {
+                return Err(errors::Error::ApprovalRequired(error).into());
+            };
             let action = details.action.unwrap_or_default();
             println!("1. Approval gate triggered");
             println!("   Reason: {}", details.reason);
