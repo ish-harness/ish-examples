@@ -1,7 +1,7 @@
 //! Example 11: Sandboxed Workspace Editing.
 //!
 //! A coding agent with the workspace Sandbox as a member reads the workspace guidelines,
-//! fixes a bug with the sandbox's edit_file tool and verifies the result, driven by a
+//! fixes a bug with the sandbox's edit tool and verifies the result, driven by a
 //! scripted host model.
 use std::error::Error;
 

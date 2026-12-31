@@ -13,9 +13,6 @@ namespace Ish.Examples;
 /// </summary>
 public static class Example07_SandboxedFilesystem
 {
-    // The filesystem tools Rust adds to an agent given a Sandbox (the catalog of the internal sandbox.tools operation).
-    private static readonly string[] FsTools = ["read", "write", "edit", "delete", "ls", "glob", "grep", "bash"];
-
     public static async Task RunAsync()
     {
         var directory = Directory.CreateTempSubdirectory("ish-sandbox-demo-");
@@ -33,9 +30,9 @@ public static class Example07_SandboxedFilesystem
     {
         Console.WriteLine("=== Example 07: Sandboxed Filesystem & Declarative Permissions ===");
 
-        // 1. Create the sandbox; an agent given it gets the filesystem tools
+        // 1. Create the sandbox; an agent given it gets bash, read, edit and write
         using var sandbox = new Sandbox(rootDir: sandboxDir);
-        Console.WriteLine($"1. Loaded {FsTools.Length} filesystem tools: {string.Join(", ", FsTools)}");
+        Console.WriteLine("1. An agent given the sandbox gets 4 tools: bash, read, edit, write (tool_toggles can add grep, glob, ls, delete, eval_code)");
 
         // 2. Write and Read a file
         Console.WriteLine("2. Writing 'config.json' inside sandbox:");

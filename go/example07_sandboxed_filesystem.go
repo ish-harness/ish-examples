@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/ish-harness/ish-harness/sdks/go/ish"
 	"github.com/ish-harness/ish-harness/sdks/go/ish/types"
@@ -19,12 +18,10 @@ func run07SandboxedFilesystem() {
 	defer os.RemoveAll(directory)
 	directory = must(filepath.EvalSymlinks(directory))
 
-	// 1. Create the sandbox; it joins the agent in step 8, where Rust adds its filesystem tools
+	// 1. Create the sandbox; it joins the agent in step 8, where Rust adds bash, read, edit and write
 	sandbox := must(ish.NewSandbox(ish.SandboxOptions{RootDir: &directory}))
 	defer sandbox.Close()
-	// The tool list is no longer public since 0.2.0 (agent_tools is internal): these are the tools Rust adds for a Sandbox.
-	names := []string{"read", "write", "edit", "delete", "ls", "glob", "grep", "bash"}
-	fmt.Printf("1. Loaded %d filesystem tools: %s\n", len(names), strings.Join(names, ", "))
+	fmt.Println("1. An agent given the sandbox gets 4 tools: bash, read, edit, write (tool_toggles can add grep, glob, ls, delete, eval_code)")
 
 	// 2. Write and Read a file
 	fmt.Println("2. Writing 'config.json' inside sandbox:")

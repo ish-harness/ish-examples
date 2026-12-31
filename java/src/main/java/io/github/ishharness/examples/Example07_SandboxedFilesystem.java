@@ -14,7 +14,8 @@ import java.util.Map;
  *
  * <ul>
  *   <li>A bounded Sandbox that prevents path traversal attacks
- *   <li>Built-in filesystem tools: read, write, edit, delete, ls, glob, grep, bash
+ *   <li>Built-in tools: an agent given the sandbox gets bash, read, edit and write (tool_toggles can
+ *       add grep, glob, ls, delete and eval_code)
  *   <li>An agent that has the sandbox as a member (Rust adds those tools) and drives them through a
  *       scripted host model
  *   <li>In-process mathematical and data-transformation evaluation (CodeEvaluator.eval, static)
@@ -22,15 +23,11 @@ import java.util.Map;
  * </ul>
  */
 public final class Example07_SandboxedFilesystem {
-    /** The tools Rust adds to an agent that has a Sandbox member (agent_tools is internal since 0.2.0). */
-    private static final List<String> SANDBOX_TOOL_NAMES =
-        List.of("read", "write", "edit", "delete", "ls", "glob", "grep", "bash");
-
     private static void run(Path sandboxDir) {
         System.out.println("=== Example 07: Sandboxed Filesystem & Declarative Permissions ===");
         try (Sandbox sandbox = new Sandbox(new SandboxOptions().withRootDir(sandboxDir.toString()))) {
-            // 1. The sandbox and the tools it gives an agent
-            System.out.println("1. Loaded " + SANDBOX_TOOL_NAMES.size() + " filesystem tools: " + String.join(", ", SANDBOX_TOOL_NAMES));
+            // 1. The sandbox and the tools it gives an agent without tool_toggles
+            System.out.println("1. An agent given the sandbox gets 4 tools: bash, read, edit, write (tool_toggles can add grep, glob, ls, delete, eval_code)");
 
             // 2. Write and Read a file
             System.out.println("2. Writing 'config.json' inside sandbox:");

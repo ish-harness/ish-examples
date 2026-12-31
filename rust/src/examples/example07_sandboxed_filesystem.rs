@@ -2,7 +2,8 @@
 //!
 //! Demonstrates:
 //! - A bounded Sandbox that prevents path traversal attacks
-//! - Built-in filesystem tools: read, write, edit, delete, ls, glob, grep, bash
+//! - Built-in tools: an Agent given the sandbox gets bash, read, edit and write (tool_toggles can
+//!   add grep, glob, ls, delete and eval_code)
 //! - An agent with the Sandbox as a member, driving those tools through a scripted host model
 //! - In-process mathematical and data-transformation evaluation (CodeEvaluator, static)
 //! - Declarative permission rules (Permissions; allow/deny policies with glob matching)
@@ -17,28 +18,12 @@ use serde_json::json;
 
 use super::helpers::{scripted, tool_call};
 
-/// The filesystem tools Rust gives an agent that has the Sandbox as a member.
-const FS_TOOLS: [&str; 8] = [
-    "read",
-    "write",
-    "edit",
-    "delete",
-    "ls",
-    "glob",
-    "grep",
-    "bash",
-];
-
 fn main_demo(sandbox_dir: &std::path::Path) -> Result<(), Box<dyn Error>> {
     println!("=== Example 07: Sandboxed Filesystem & Declarative Permissions ===");
 
-    // 1. Create the sandbox; an agent given it gets the filesystem tools
+    // 1. Create the sandbox; an agent given it gets bash, read, edit and write
     let sandbox = Sandbox::new(SandboxOptions::new().root_dir(sandbox_dir.to_string_lossy().into_owned()))?;
-    println!(
-        "1. Loaded {} filesystem tools: {}",
-        FS_TOOLS.len(),
-        FS_TOOLS.join(", ")
-    );
+    println!("1. An agent given the sandbox gets 4 tools: bash, read, edit, write (tool_toggles can add grep, glob, ls, delete, eval_code)");
 
     // 2. Write and Read a file
     println!("2. Writing 'config.json' inside sandbox:");

@@ -1,7 +1,7 @@
 """Example 11: Sandboxed Workspace Editing.
 
 A coding Agent given a Sandbox (the sandbox member) reads the workspace guidelines, fixes a bug
-with the sandbox's edit_file tool and verifies the result, driven by a scripted host model
+with the sandbox's edit tool and verifies the result, driven by a scripted host model
 (the async_model_handler member).
 """
 

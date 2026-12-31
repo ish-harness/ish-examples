@@ -2,7 +2,7 @@
  * Example 11: Sandboxed Workspace Editing.
  *
  * A coding agent takes a Sandbox, reads the workspace guidelines, fixes a bug with the sandbox's
- * edit_file tool and verifies the result, driven by a scripted host model.
+ * edit tool and verifies the result, driven by a scripted host model.
  */
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

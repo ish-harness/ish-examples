@@ -10,7 +10,7 @@ import java.util.Map;
 /**
  * Example 11: Sandboxed Workspace Editing.
  *
- * <p>A coding agent reads the workspace guidelines, fixes a bug with the sandbox's edit_file tool and
+ * <p>A coding agent reads the workspace guidelines, fixes a bug with the sandbox's edit tool and
  * verifies the result, driven by a scripted host model. The sandbox is a member of the agent, so Rust
  * adds its tools.
  */
