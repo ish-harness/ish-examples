@@ -1,12 +1,12 @@
 //! Example 11: Sandboxed Workspace Editing.
 //!
 //! A coding agent with the workspace Sandbox as a member reads the workspace guidelines,
-//! fixes a bug with the sandbox's edit_file tool and verifies the result, driven by a
+//! fixes a bug with the sandbox's edit tool and verifies the result, driven by a
 //! scripted host model.
 use std::error::Error;
 
 use ish_harness::types::ModelResponse;
-use ish_harness::{Agent, Sandbox};
+use ish_harness::{Agent, Sandbox, SandboxOptions};
 use serde_json::json;
 
 use super::helpers::{scripted, tool_call};
@@ -21,7 +21,7 @@ fn demo(workspace: &std::path::Path) -> Result<(), Box<dyn Error>> {
         "def add(a: int, b: int) -> int:\n    return a - b\n",
     )?;
 
-    let sandbox = Sandbox::new().root_dir(workspace.to_string_lossy().into_owned());
+    let sandbox = Sandbox::new(SandboxOptions::new().root_dir(workspace.to_string_lossy().into_owned()))?;
     println!("1. Workspace AGENTS.md:");
     println!("{}", sandbox.read_file("AGENTS.md")?);
     println!("2. Original math.py:");
@@ -35,13 +35,13 @@ fn demo(workspace: &std::path::Path) -> Result<(), Box<dyn Error>> {
         )
         .sandbox(&sandbox)
         .model_handler(scripted([
-            tool_call("call_1", "read_file", json!({"path": "AGENTS.md"})),
+            tool_call("call_1", "read", json!({"path": "AGENTS.md"})),
             tool_call(
                 "call_2",
-                "edit_file",
-                json!({"path": "math.py", "target": "return a - b", "replacement": "return a + b"}),
+                "edit",
+                json!({"path": "math.py", "old_string": "return a - b", "new_string": "return a + b"}),
             ),
-            tool_call("call_3", "read_file", json!({"path": "math.py"})),
+            tool_call("call_3", "read", json!({"path": "math.py"})),
             ModelResponse::new().content("Fixed add() in math.py and verified the change."),
         ]));
     let result = agent.run("Fix the bug in math.py.")?;

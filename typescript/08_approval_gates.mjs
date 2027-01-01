@@ -7,7 +7,6 @@
  * - Inspecting the persisted state snapshot in SQLite WAL (Persistence.snapshot)
  * - Re-running with the approved action as the per-run override approved_actions: [...]
  */
-import assert from "node:assert";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -64,7 +63,7 @@ async function demoApproval(persistence) {
   } catch (gate) {
     if (!(gate instanceof errors.ApprovalRequiredError)) throw gate;
     const details = gate.details;
-    assert(details?.snapshot_id !== undefined && details.action !== undefined);
+    if (details?.snapshot_id === undefined || details.action === undefined) throw gate;
     savedSnapshotId = details.snapshot_id;
     savedAction = details.action;
     console.log("1. Approval gate triggered");

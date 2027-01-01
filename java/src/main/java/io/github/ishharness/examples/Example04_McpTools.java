@@ -68,17 +68,17 @@ public final class Example04_McpTools {
 
     public static void main(String[] args) throws Exception {
         System.out.println("=== Example 04: Model Context Protocol (MCP) ===");
-        try (McpServer server = new McpServer().withServerName("sample-mcp-server").withServerVersion("1.0.0")) {
+        try (McpServer server = new McpServer(new McpServerOptions().withServerName("sample-mcp-server").withServerVersion("1.0.0"))) {
             HttpServer http = startHttp(server);
-            try (McpClient mcp = new McpClient().withUrl("http://127.0.0.1:" + http.getAddress().getPort() + "/mcp")) {
+            try (McpClient mcp = new McpClient(new McpClientOptions().withUrl("http://127.0.0.1:" + http.getAddress().getPort() + "/mcp"))) {
                 System.out.println("Remote MCP tools:");
                 for (JsonNode item : node(mcp.tools())) {
                     System.out.println("- " + item.path("name").asText() + ": " + item.path("description").asText());
                 }
 
-                String direct = mcp.callTool("lookup_stock_price",
+                var direct = mcp.callTool("lookup_stock_price",
                     new McpTransportCallToolRequest().withArguments(node(Map.of("symbol", "AAPL"))));
-                System.out.println("Direct MCP call: " + direct);
+                System.out.println("Direct MCP call: " + direct.getText());
 
                 var model = scripted(
                     calls(call("call_1", "lookup_stock_price", Map.of("symbol", "GOOG"))),

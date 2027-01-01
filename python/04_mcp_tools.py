@@ -65,8 +65,6 @@ def start_http(server: McpServer) -> HTTPServer:
 async def main() -> None:
     print("=== Example 04: Model Context Protocol (MCP) ===")
     server = McpServer(server_name="sample-mcp-server", server_version="1.0.0")
-    # The server's Rust handle is created by its first call; do it here, before the HTTP thread and the client both need it
-    server.handle({"jsonrpc": "2.0", "id": 0, "method": "ping"}, TOOLS)
     http = start_http(server)
     mcp = McpClient(url=f"http://127.0.0.1:{http.server_port}/mcp")
     try:
@@ -75,7 +73,7 @@ async def main() -> None:
             print(f"- {item['name']}: {item['description']}")
 
         direct = mcp.call_tool("lookup_stock_price", arguments={"symbol": "AAPL"})
-        print(f"Direct MCP call: {direct}")
+        print(f"Direct MCP call: {direct.text}")
 
         replies = iter(
             [

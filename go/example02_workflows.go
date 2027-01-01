@@ -68,7 +68,7 @@ func runOnboarding(directory string) {
 	}
 
 	// Rust runs the steps in order, feeding each output into the next step.
-	graph := &ish.Graph{Entry: new("fetch_user")}
+	graph := must(ish.NewGraph(ish.GraphOptions{Entry: new("fetch_user")}))
 	defer graph.Close()
 	for _, name := range order {
 		must(graph.AddNode(name, steps[name]))
@@ -77,7 +77,7 @@ func runOnboarding(directory string) {
 		must(graph.AddEdge(edge[0], edge[1]))
 	}
 
-	workflow := &ish.Workflow{WorkflowID: "wf_onboarding_ada_001", Path: filepath.Join(directory, "workflow.db")}
+	workflow := must(ish.NewWorkflow("wf_onboarding_ada_001", ish.WorkflowOptions{Path: filepath.Join(directory, "workflow.db")}))
 	defer workflow.Close()
 	initialState := map[string]any{"user_id": "usr_ada"}
 	fmt.Println("PART 1: Durable onboarding pipeline with step memoization")
@@ -103,14 +103,14 @@ func runControlFlowExample() {
 	}
 	noop := step(func(map[string]any) any { return map[string]any{} })
 
-	graph := &ish.Graph{Entry: new("start"), MaxSteps: new(24)}
+	graph := must(ish.NewGraph(ish.GraphOptions{Entry: new("start"), MaxSteps: new(24)}))
 	defer graph.Close()
 	must(graph.AddNode("start", noop))
 	must(graph.AddNode("left", step(func(map[string]any) any { return map[string]any{"ordered": []any{"left"}, "sum": 1} })))
 	must(graph.AddNode("right", step(func(map[string]any) any { return map[string]any{"ordered": []any{"right"}, "sum": 2} })))
 	must(graph.AddNodeWith("join", noop, types.WorkflowGraphAddNodeRequest{Join: true}))
 	must(graph.AddNodeWith("map", step(func(state map[string]any) any { return state["item"] }),
-		types.WorkflowGraphAddNodeRequest{Kind: new(types.NodeKindMapFanOut), ItemsPath: "items", OutputKey: "mapped", MaxConcurrency: new(2)}))
+		types.WorkflowGraphAddNodeRequest{Kind: new(types.NodeKindMapFanOut), ItemsPath: "items", OutputKey: new("mapped"), MaxConcurrency: new(2)}))
 	must(graph.AddNodeWith("draft", step(func(state map[string]any) any {
 		return map[string]any{"score": number(state["score"]) + 0.5}
 	}), types.WorkflowGraphAddNodeRequest{MaxVisits: new(4)}))
@@ -125,7 +125,7 @@ func runControlFlowExample() {
 	check(graph.SetReducer("ordered", types.StateReducerAppend))
 	check(graph.SetReducer("sum", types.StateReducerSum))
 
-	workflow := &ish.Workflow{WorkflowID: "wf-control-flow-example"}
+	workflow := must(ish.NewWorkflow("wf-control-flow-example", ish.WorkflowOptions{}))
 	defer workflow.Close()
 	initialState := map[string]any{"items": []any{"a", "b", "c"}, "score": 0}
 	first := must(workflow.RunGraph(graph, initialState))

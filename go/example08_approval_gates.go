@@ -19,7 +19,7 @@ import (
 func run08ApprovalGates() {
 	directory := must(os.MkdirTemp("", "ish-approval-demo-"))
 	defer os.RemoveAll(directory)
-	persistence := &ish.Persistence{Path: filepath.Join(directory, "approval.db")}
+	persistence := must(ish.NewPersistence(ish.PersistenceOptions{Path: filepath.Join(directory, "approval.db")}))
 	defer persistence.Close()
 	demoApproval(persistence)
 }
@@ -67,7 +67,7 @@ func demoApproval(persistence *ish.Persistence) {
 	res, err := agent.Run(prompt)
 	gate, gated := errors.AsType[*isherrors.ApprovalRequiredError](err)
 	switch {
-	case gated:
+	case gated && gate.Details != nil && gate.Details.SnapshotID != nil && gate.Details.Action != nil:
 		details := gate.Details
 		savedSnapshotID = *details.SnapshotID
 		savedAction = details.Action

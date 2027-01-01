@@ -22,7 +22,7 @@ public static class Example11_CliCodingAgent
             File.WriteAllText(Path.Combine(workspace, "AGENTS.md"), "# Coding Guidelines\nAlways verify bug fixes.\n");
             File.WriteAllText(Path.Combine(workspace, "math.py"), "def add(a: int, b: int) -> int:\n    return a - b\n");
 
-            using var sandbox = new Sandbox { RootDir = workspace };
+            using var sandbox = new Sandbox(rootDir: workspace);
             Console.WriteLine("1. Workspace AGENTS.md:");
             Console.WriteLine(await sandbox.ReadFileAsync("AGENTS.md"));
             Console.WriteLine("2. Original math.py:");
@@ -30,9 +30,9 @@ public static class Example11_CliCodingAgent
 
             Console.WriteLine("3. Agent fixing math.py with the sandbox tools");
             var model = Scripted(
-                Calls(Call("call_1", "read_file", new { path = "AGENTS.md" })),
-                Calls(Call("call_2", "edit_file", new { path = "math.py", target = "return a - b", replacement = "return a + b" })),
-                Calls(Call("call_3", "read_file", new { path = "math.py" })),
+                Calls(Call("call_1", "read", new { path = "AGENTS.md" })),
+                Calls(Call("call_2", "edit", new { path = "math.py", old_string = "return a - b", new_string = "return a + b" })),
+                Calls(Call("call_3", "read", new { path = "math.py" })),
                 Reply("Fixed add() in math.py and verified the change."));
             var agent = new Agent
             {

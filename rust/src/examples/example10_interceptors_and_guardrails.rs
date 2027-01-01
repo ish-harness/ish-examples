@@ -42,7 +42,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         "entry: string",
         read_vault,
     );
-    let metrics = Metrics::new();
+    let metrics = Metrics::new()?;
     let events = Arc::new(Mutex::new(Vec::<String>::new()));
 
     let recorded = Arc::clone(&events);

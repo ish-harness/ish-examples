@@ -2,7 +2,8 @@
 //!
 //! Demonstrates:
 //! - A bounded Sandbox that prevents path traversal attacks
-//! - Built-in filesystem tools: read_file, write_file, edit_file, delete, ls, glob, grep, execute
+//! - Built-in tools: an Agent given the sandbox gets bash, read, edit and write (tool_toggles can
+//!   add grep, glob, ls, delete and eval_code)
 //! - An agent with the Sandbox as a member, driving those tools through a scripted host model
 //! - In-process mathematical and data-transformation evaluation (CodeEvaluator, static)
 //! - Declarative permission rules (Permissions; allow/deny policies with glob matching)
@@ -12,33 +13,17 @@ use ish_harness::types::{
     ModelResponse, PermissionRule, PermissionsCheckRequest, SandboxEditFileRequest,
     SandboxGlobRequest, SandboxLsRequest,
 };
-use ish_harness::{Agent, CodeEvaluator, Permissions, Sandbox};
+use ish_harness::{Agent, CodeEvaluator, Permissions, PermissionsOptions, Sandbox, SandboxOptions};
 use serde_json::json;
 
 use super::helpers::{scripted, tool_call};
 
-/// The filesystem tools Rust gives an agent that has the Sandbox as a member.
-const FS_TOOLS: [&str; 8] = [
-    "read_file",
-    "write_file",
-    "edit_file",
-    "delete",
-    "ls",
-    "glob",
-    "grep",
-    "execute",
-];
-
 fn main_demo(sandbox_dir: &std::path::Path) -> Result<(), Box<dyn Error>> {
     println!("=== Example 07: Sandboxed Filesystem & Declarative Permissions ===");
 
-    // 1. Create the sandbox; an agent given it gets the filesystem tools
-    let sandbox = Sandbox::new().root_dir(sandbox_dir.to_string_lossy().into_owned());
-    println!(
-        "1. Loaded {} filesystem tools: {}",
-        FS_TOOLS.len(),
-        FS_TOOLS.join(", ")
-    );
+    // 1. Create the sandbox; an agent given it gets bash, read, edit and write
+    let sandbox = Sandbox::new(SandboxOptions::new().root_dir(sandbox_dir.to_string_lossy().into_owned()))?;
+    println!("1. An agent given the sandbox gets 4 tools: bash, read, edit, write (tool_toggles can add grep, glob, ls, delete, eval_code)");
 
     // 2. Write and Read a file
     println!("2. Writing 'config.json' inside sandbox:");
@@ -91,10 +76,10 @@ fn main_demo(sandbox_dir: &std::path::Path) -> Result<(), Box<dyn Error>> {
         .model_handler(scripted([
             tool_call(
                 "call_1",
-                "write_file",
+                "write",
                 json!({"path": "notes.txt", "content": "Written by the agent."}),
             ),
-            tool_call("call_2", "read_file", json!({"path": "notes.txt"})),
+            tool_call("call_2", "read", json!({"path": "notes.txt"})),
             ModelResponse::new().content("I saved and re-read notes.txt."),
         ]));
     let result = agent.run("Save a note and read it back.")?;
@@ -109,7 +94,7 @@ fn main_demo(sandbox_dir: &std::path::Path) -> Result<(), Box<dyn Error>> {
 
     // 10. Declarative Permission Rules
     println!("10. Testing declarative permission enforcement:");
-    let permissions = Permissions::new().rules([
+    let permissions = Permissions::new(PermissionsOptions::new().rules([
         PermissionRule::new()
             .paths([".env*", "secrets/**"])
             .operations(["*"])
@@ -118,7 +103,7 @@ fn main_demo(sandbox_dir: &std::path::Path) -> Result<(), Box<dyn Error>> {
             .paths(["*.json"])
             .operations(["read", "write"])
             .mode("allow"),
-    ]);
+    ]))?;
     let check = |path: &str| -> Result<bool, ish_harness::errors::Error> {
         Ok(permissions
             .check_with(path, PermissionsCheckRequest::new().operation("read"))?

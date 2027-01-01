@@ -9,6 +9,8 @@ pub mod example08_approval_gates;
 pub mod example09_streaming_and_server;
 pub mod example10_interceptors_and_guardrails;
 pub mod example11_cli_coding_agent;
+pub mod example12_sessions;
+pub mod example13_container;
 pub mod helpers;
 
 use std::error::Error;
@@ -68,10 +70,13 @@ pub fn run_11_cli_coding_agent() -> Result<(), Box<dyn Error>> {
     example11_cli_coding_agent::run()
 }
 
+pub fn run_12_sessions() -> Result<(), Box<dyn Error>> { example12_sessions::run() }
+pub fn run_13_container() -> Result<(), Box<dyn Error>> { example13_container::run() }
+
 type Step = fn() -> Result<(), Box<dyn Error>>;
 
 pub fn run_all() -> Result<(), Box<dyn Error>> {
-    let steps: [(&str, Step); 11] = [
+    let steps: [(&str, Step); 13] = [
         ("01_quickstart", run_01_quickstart),
         ("02_workflows", run_02_workflows),
         ("03_skills", run_03_skills),
@@ -86,6 +91,8 @@ pub fn run_all() -> Result<(), Box<dyn Error>> {
             run_10_interceptors_and_guardrails,
         ),
         ("11_cli_coding_agent", run_11_cli_coding_agent),
+        ("12_sessions", run_12_sessions),
+        ("13_container", run_13_container),
     ];
     for (name, func) in steps {
         println!("\n--- Running {name} ---");

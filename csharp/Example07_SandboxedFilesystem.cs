@@ -13,9 +13,6 @@ namespace Ish.Examples;
 /// </summary>
 public static class Example07_SandboxedFilesystem
 {
-    // The filesystem tools Rust adds to an agent given a Sandbox (the catalog of the internal sandbox.tools operation).
-    private static readonly string[] FsTools = ["read_file", "write_file", "edit_file", "delete", "ls", "glob", "grep", "execute"];
-
     public static async Task RunAsync()
     {
         var directory = Directory.CreateTempSubdirectory("ish-sandbox-demo-");
@@ -33,9 +30,9 @@ public static class Example07_SandboxedFilesystem
     {
         Console.WriteLine("=== Example 07: Sandboxed Filesystem & Declarative Permissions ===");
 
-        // 1. Create the sandbox; an agent given it gets the filesystem tools
-        using var sandbox = new Sandbox { RootDir = sandboxDir };
-        Console.WriteLine($"1. Loaded {FsTools.Length} filesystem tools: {string.Join(", ", FsTools)}");
+        // 1. Create the sandbox; an agent given it gets bash, read, edit and write
+        using var sandbox = new Sandbox(rootDir: sandboxDir);
+        Console.WriteLine("1. An agent given the sandbox gets 4 tools: bash, read, edit, write (tool_toggles can add grep, glob, ls, delete, eval_code)");
 
         // 2. Write and Read a file
         Console.WriteLine("2. Writing 'config.json' inside sandbox:");
@@ -74,8 +71,8 @@ public static class Example07_SandboxedFilesystem
         // 8. An agent drives the same tools through a scripted host model
         Console.WriteLine("8. Agent using the filesystem tools:");
         var model = Scripted(
-            Calls(Call("call_1", "write_file", new { path = "notes.txt", content = "Written by the agent." })),
-            Calls(Call("call_2", "read_file", new { path = "notes.txt" })),
+            Calls(Call("call_1", "write", new { path = "notes.txt", content = "Written by the agent." })),
+            Calls(Call("call_2", "read", new { path = "notes.txt" })),
             Reply("I saved and re-read notes.txt."));
         var agent = new Agent
         {
@@ -96,14 +93,11 @@ public static class Example07_SandboxedFilesystem
 
         // 10. Declarative Permission Rules
         Console.WriteLine("10. Testing declarative permission enforcement:");
-        using var permissions = new Permissions
-        {
-            Rules =
-            [
-                new() { Paths = [".env*", "secrets/**"], Operations = ["*"], Mode = "deny" },
-                new() { Paths = ["*.json"], Operations = ["read", "write"], Mode = "allow" },
-            ],
-        };
+        using var permissions = new Permissions(rules:
+        [
+            new() { Paths = [".env*", "secrets/**"], Operations = ["*"], Mode = "deny" },
+            new() { Paths = ["*.json"], Operations = ["read", "write"], Mode = "allow" },
+        ]);
         var allowed = (await permissions.CheckAsync("config.json", operation: "read")).Allowed == true ? "true" : "false";
         var denied = (await permissions.CheckAsync(".env.secret", operation: "read")).Allowed == true ? "true" : "false";
         Console.WriteLine($"   Check read on 'config.json': allowed={allowed}");

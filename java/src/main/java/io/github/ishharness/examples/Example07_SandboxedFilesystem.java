@@ -14,7 +14,8 @@ import java.util.Map;
  *
  * <ul>
  *   <li>A bounded Sandbox that prevents path traversal attacks
- *   <li>Built-in filesystem tools: read_file, write_file, edit_file, delete, ls, glob, grep, execute
+ *   <li>Built-in tools: an agent given the sandbox gets bash, read, edit and write (tool_toggles can
+ *       add grep, glob, ls, delete and eval_code)
  *   <li>An agent that has the sandbox as a member (Rust adds those tools) and drives them through a
  *       scripted host model
  *   <li>In-process mathematical and data-transformation evaluation (CodeEvaluator.eval, static)
@@ -22,15 +23,11 @@ import java.util.Map;
  * </ul>
  */
 public final class Example07_SandboxedFilesystem {
-    /** The tools Rust adds to an agent that has a Sandbox member (agent_tools is internal in 0.2.0). */
-    private static final List<String> SANDBOX_TOOL_NAMES =
-        List.of("read_file", "write_file", "edit_file", "delete", "ls", "glob", "grep", "execute");
-
     private static void run(Path sandboxDir) {
         System.out.println("=== Example 07: Sandboxed Filesystem & Declarative Permissions ===");
-        try (Sandbox sandbox = new Sandbox().withRootDir(sandboxDir.toString())) {
-            // 1. The sandbox and the tools it gives an agent
-            System.out.println("1. Loaded " + SANDBOX_TOOL_NAMES.size() + " filesystem tools: " + String.join(", ", SANDBOX_TOOL_NAMES));
+        try (Sandbox sandbox = new Sandbox(new SandboxOptions().withRootDir(sandboxDir.toString()))) {
+            // 1. The sandbox and the tools it gives an agent without tool_toggles
+            System.out.println("1. An agent given the sandbox gets 4 tools: bash, read, edit, write (tool_toggles can add grep, glob, ls, delete, eval_code)");
 
             // 2. Write and Read a file
             System.out.println("2. Writing 'config.json' inside sandbox:");
@@ -67,8 +64,8 @@ public final class Example07_SandboxedFilesystem {
             // 8. An agent drives the same tools through a scripted host model
             System.out.println("8. Agent using the filesystem tools:");
             var model = scripted(
-                calls(call("call_1", "write_file", Map.of("path", "notes.txt", "content", "Written by the agent."))),
-                calls(call("call_2", "read_file", Map.of("path", "notes.txt"))),
+                calls(call("call_1", "write", Map.of("path", "notes.txt", "content", "Written by the agent."))),
+                calls(call("call_2", "read", Map.of("path", "notes.txt"))),
                 reply("I saved and re-read notes.txt."));
             var agent = new Agent()
                 .withName("file_assistant")
@@ -87,9 +84,9 @@ public final class Example07_SandboxedFilesystem {
 
             // 10. Declarative Permission Rules
             System.out.println("10. Testing declarative permission enforcement:");
-            try (Permissions permissions = new Permissions().withRules(List.of(
+            try (Permissions permissions = new Permissions(new PermissionsOptions().withRules(List.of(
                 new PermissionRule().withPaths(List.of(".env*", "secrets/**")).withOperations(List.of("*")).withMode("deny"),
-                new PermissionRule().withPaths(List.of("*.json")).withOperations(List.of("read", "write")).withMode("allow")))) {
+                new PermissionRule().withPaths(List.of("*.json")).withOperations(List.of("read", "write")).withMode("allow"))))) {
                 boolean allowed = permissions.check("config.json", new PermissionsCheckRequest().withOperation("read")).getAllowed();
                 boolean denied = permissions.check(".env.secret", new PermissionsCheckRequest().withOperation("read")).getAllowed();
                 System.out.println("   Check read on 'config.json': allowed=" + allowed);

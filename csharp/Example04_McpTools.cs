@@ -79,11 +79,11 @@ public static class Example04_McpTools
     public static async Task RunAsync()
     {
         Console.WriteLine("=== Example 04: Model Context Protocol (MCP) ===");
-        using var server = new McpServer { ServerName = "sample-mcp-server", ServerVersion = "1.0.0" };
+        using var server = new McpServer(serverName: "sample-mcp-server", serverVersion: "1.0.0");
         var (listener, url) = ServeMcp(server);
         try
         {
-            using var mcp = new McpClient { Url = url };
+            using var mcp = new McpClient(url: url);
             Console.WriteLine("Remote MCP tools:");
             foreach (var item in await mcp.ToolsAsync())
             {
@@ -92,7 +92,7 @@ public static class Example04_McpTools
             }
 
             var direct = await mcp.CallToolAsync("lookup_stock_price", arguments: new JsonObject { ["symbol"] = "AAPL" });
-            Console.WriteLine($"Direct MCP call: {direct}");
+            Console.WriteLine($"Direct MCP call: {direct.Text}");
 
             var model = Scripted(
                 Calls(Call("call_1", "lookup_stock_price", new { symbol = "GOOG" })),

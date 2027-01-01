@@ -40,7 +40,10 @@ func demoInProcessStreaming(agent ish.Agent) {
 	tokenCount := 0
 	stream := must(agent.Stream(prompt))
 	defer stream.Close()
-	for event := range stream.Events() {
+	for event, err := range stream.Events() {
+		if err != nil {
+			panic(err)
+		}
 		data, _ := event.Data.(map[string]any)
 		switch event.EventType {
 		case "token":
@@ -109,11 +112,7 @@ func demoNativeHTTPServer(agent ish.Agent) {
 				return nil, closing.Close()
 			}},
 	}
-	server := &ish.HttpServer{
-		Tools: tools,
-		Host:  "127.0.0.1",
-		Port:  new(0),
-	}
+	server := must(ish.NewHttpServer(tools, ish.HttpServerOptionsInit{Host: "127.0.0.1", Port: new(0)}))
 	defer server.Close()
 	started := must(server.Start())
 	base := fmt.Sprintf("http://127.0.0.1:%d", *started.Port)

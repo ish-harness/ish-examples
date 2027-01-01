@@ -39,7 +39,7 @@ public static class Example02_Workflows
         string Summary() => string.Join(" ", counts.Select(p => $"{p.Key}={p.Value}"));
 
         // Rust runs the steps in order, feeding each output into the next step.
-        using var graph = new Graph { Entry = "fetch_user" };
+        using var graph = new Graph(entry: "fetch_user");
         // Step functions receive the workflow state and return the next state.
         void AddStep(string name, Action<JsonObject> update) => graph.AddNode(name, (state, _) =>
         {
@@ -58,7 +58,7 @@ public static class Example02_Workflows
         graph.AddEdge("enrich_profile", "generate_report");
         graph.AddEdge("generate_report", "END");
 
-        using var workflow = new Workflow("wf_onboarding_ada_001") { Path = Path.Combine(directory, "workflow.db") };
+        using var workflow = new Workflow("wf_onboarding_ada_001", path: Path.Combine(directory, "workflow.db"));
         Console.WriteLine("PART 1: Durable onboarding pipeline with step memoization");
         var run1 = await workflow.RunGraphAsync(graph, new { user_id = "usr_ada" });
         Console.WriteLine($"Run 1 report: {(string?)Json(run1.State)!["report"]}");
@@ -80,7 +80,7 @@ public static class Example02_Workflows
         };
         var noop = Step(_ => new { });
 
-        using var graph = new Graph { Entry = "start", MaxSteps = 24 };
+        using var graph = new Graph(entry: "start", maxSteps: 24);
         graph.AddNode("start", noop);
         graph.AddNode("left", Step(_ => new { ordered = new[] { "left" }, sum = 1 }));
         graph.AddNode("right", Step(_ => new { ordered = new[] { "right" }, sum = 2 }));

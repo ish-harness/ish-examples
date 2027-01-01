@@ -83,7 +83,7 @@ public static class Example06_Memory
         // Write initial conventions
         File.WriteAllText(file, "# Project Conventions\n\n- All API endpoints must return ISO 8601 timestamps.\n- Use async def for all I/O calls.\n");
 
-        using var repoMem = new AgentsMd { Path = file };
+        using var repoMem = new AgentsMd(path: file);
         Console.WriteLine("1. Initial Loaded AGENTS.md:");
         Console.WriteLine(await repoMem.LoadAsync());
 

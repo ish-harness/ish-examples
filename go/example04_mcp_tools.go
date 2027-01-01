@@ -89,12 +89,12 @@ func serveMcp(server *ish.McpServer, tools []ish.Tool) (*http.Server, string) {
 
 func run04McpTools() {
 	fmt.Println("=== Example 04: Model Context Protocol (MCP) ===")
-	server := &ish.McpServer{ServerName: "sample-mcp-server", ServerVersion: "1.0.0"}
+	server := must(ish.NewMcpServer(ish.McpServerOptions{ServerName: "sample-mcp-server", ServerVersion: "1.0.0"}))
 	defer server.Close()
 	httpServer, url := serveMcp(server, mcpTools())
 	defer httpServer.Close()
 
-	mcp := &ish.McpClient{URL: &url}
+	mcp := must(ish.NewMcpClient(ish.McpClientOptions{URL: &url}))
 	defer mcp.Close()
 	fmt.Println("Remote MCP tools:")
 	for _, item := range must(mcp.Tools()) {
@@ -103,7 +103,7 @@ func run04McpTools() {
 	}
 
 	direct := must(mcp.CallToolWith("lookup_stock_price", types.McpTransportCallToolRequest{Arguments: map[string]any{"symbol": "AAPL"}}))
-	fmt.Printf("Direct MCP call: %s\n", direct)
+	fmt.Printf("Direct MCP call: %s\n", direct.Text)
 
 	agent := ish.Agent{
 		Name:         new("stock_helper"),

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/ish-harness/ish-harness/sdks/go/ish"
 	"github.com/ish-harness/ish-harness/sdks/go/ish/types"
@@ -19,12 +18,10 @@ func run07SandboxedFilesystem() {
 	defer os.RemoveAll(directory)
 	directory = must(filepath.EvalSymlinks(directory))
 
-	// 1. Create the sandbox; it joins the agent in step 8, where Rust adds its filesystem tools
-	sandbox := &ish.Sandbox{RootDir: &directory}
+	// 1. Create the sandbox; it joins the agent in step 8, where Rust adds bash, read, edit and write
+	sandbox := must(ish.NewSandbox(ish.SandboxOptions{RootDir: &directory}))
 	defer sandbox.Close()
-	// The tool list is no longer public in 0.2.0 (agent_tools is internal): these are the tools Rust adds for a Sandbox.
-	names := []string{"read_file", "write_file", "edit_file", "delete", "ls", "glob", "grep", "execute"}
-	fmt.Printf("1. Loaded %d filesystem tools: %s\n", len(names), strings.Join(names, ", "))
+	fmt.Println("1. An agent given the sandbox gets 4 tools: bash, read, edit, write (tool_toggles can add grep, glob, ls, delete, eval_code)")
 
 	// 2. Write and Read a file
 	fmt.Println("2. Writing 'config.json' inside sandbox:")
@@ -61,8 +58,8 @@ func run07SandboxedFilesystem() {
 		Instructions: new("You manage files inside the sandbox."),
 		Sandbox:      sandbox,
 		ModelHandler: scripted(
-			callsReply(call("call_1", "write_file", map[string]any{"path": "notes.txt", "content": "Written by the agent."})),
-			callsReply(call("call_2", "read_file", map[string]any{"path": "notes.txt"})),
+			callsReply(call("call_1", "write", map[string]any{"path": "notes.txt", "content": "Written by the agent."})),
+			callsReply(call("call_2", "read", map[string]any{"path": "notes.txt"})),
 			reply("I saved and re-read notes.txt."),
 		),
 	}
@@ -78,10 +75,10 @@ func run07SandboxedFilesystem() {
 
 	// 10. Declarative Permission Rules
 	fmt.Println("10. Testing declarative permission enforcement:")
-	permissions := &ish.Permissions{Rules: []types.PermissionRule{
+	permissions := must(ish.NewPermissions(ish.PermissionsOptions{Rules: []types.PermissionRule{
 		{Paths: &[]string{".env*", "secrets/**"}, Operations: &[]string{"*"}, Mode: new("deny")},
 		{Paths: &[]string{"*.json"}, Operations: &[]string{"read", "write"}, Mode: new("allow")},
-	}}
+	}}))
 	defer permissions.Close()
 	allowed := must(permissions.CheckWith("config.json", types.PermissionsCheckRequest{Operation: new("read")}))
 	denied := must(permissions.CheckWith(".env.secret", types.PermissionsCheckRequest{Operation: new("read")}))

@@ -8,7 +8,7 @@ ISH is a Rust-powered runtime for tool-using AI agents and durable workflows. Ev
 
 - [ISH documentation](https://ish-harness.github.io/)
 - [ish-harness](https://github.com/ish-harness/ish-harness): the runtime and SDKs
-- [ish-code](https://github.com/ish-harness/ish-code): the CLI coding agent
+- [`ish code`](https://github.com/ish-harness/ish-harness): the CLI coding agent, part of the `ish` binary in ish-harness
 - [ish-benchmarks](https://github.com/ish-harness/ish-benchmarks): benchmark methods and results
 
 ---
@@ -30,6 +30,8 @@ Each language has one standalone example per topic. Every example number does th
 | 09 | Streaming & server policy | `09_streaming_and_server.py` | `09_streaming_and_server.mjs` |
 | 10 | Lifecycle callbacks, guardrails & metrics | `10_interceptors_and_guardrails.py` | `10_interceptors_and_guardrails.mjs` |
 | 11 | Sandboxed workspace editing | `11_cli_coding_agent.py` | `11_cli_coding_agent.mjs` |
+| 12 | Stored sessions | `12_sessions.py` | `12_sessions.mjs` |
+| 13 | Local container sandbox | `13_container.py` | `13_container.mjs` |
 
 The other languages use the same numbering and file name pattern:
 
@@ -43,6 +45,7 @@ The other languages use the same numbering and file name pattern:
 ### Notes on specific examples
 
 - **All examples** build plain values and call them: no client is opened. An `Agent` is built from its members (plain-function `Tool`s, `Subagent`s and objects such as `Memory` or `Sandbox`) and called with `agent.run(prompt)`; every call has a blocking form and an async form in every SDK.
+- **Handles are built when constructed.** `Memory`, `Sandbox`, `Persistence`, `Graph`, `Workflow`, `McpClient`, `HttpServer` and the other handles run their Rust creator in the constructor, which raises the Rust error on a bad option. Required members are positional, optional ones are options: Python `Memory(**options)`, TypeScript `new Memory(options)`, C# `new Memory(...)`, Go `ish.NewMemory(ish.MemoryOptions{})`, Rust `Memory::new(MemoryOptions::new())?`, Java `new Memory(new MemoryOptions())`.
 - **01, 03, 04, 05, 06, 07, 08, 09, 10, 11** run real agents against a scripted host model (`model_handler` on the `Agent`); the scripted replies make the tool calls, so no model or key is needed.
 - **02 (workflows)** runs replayable durable steps, then a workflow graph with parallel branches, a bounded map and a condition loop evaluated in Rust, kept in an in-memory workflow. The second run reuses the workflow ID and completed callbacks do not run again.
 - **04 (MCP)** registers two tools on an `McpServer`, serves it over a local HTTP endpoint (the example's own HTTP loop passes each JSON-RPC body to `McpServer.handle`), lists the tools through an `McpClient` and lets an agent call one.
@@ -56,12 +59,12 @@ The other languages use the same numbering and file name pattern:
 
 | Language | Version | Package |
 | :--- | :--- | :--- |
-| Python | 3.11+ | `ish-harness` 0.2.0 (PyPI) |
-| TypeScript | Node.js 22+ | `ish-harness` 0.2.0 (npm) |
-| Rust | 1.97+ | `ish-harness` 0.2.0 (crates.io) |
-| Go | 1.26+ | `github.com/ish-harness/ish-harness/sdks/go` v0.2.0 |
-| C# | .NET 10+ | `Ish.Harness` 0.2.0 (NuGet) |
-| Java | JDK 25+ | `io.github.ish-harness:ish-harness` 0.2.0 (Maven Central) |
+| Python | 3.11+ | `ish-harness` 0.2.1 (PyPI) |
+| TypeScript | Node.js 22+ | `ish-harness` 0.2.1 (npm) |
+| Rust | 1.97+ | `ish-harness` 0.2.1 (crates.io) |
+| Go | 1.26+ | `github.com/ish-harness/ish-harness/sdks/go` v0.2.1 |
+| C# | .NET 10+ | `Ish.Harness` 0.2.1 (NuGet) |
+| Java | JDK 25+ | `io.github.ish-harness:ish-harness` 0.2.1 (Maven Central) |
 
 ### Model provider keys
 
@@ -71,7 +74,7 @@ None are needed. Every example runs offline against a scripted host model or a l
 
 ## Native library
 
-Every SDK calls the shared Rust core (`libish_core`, C ABI 4.0). The Python wheels, the npm package, the NuGet package and the Java jar bundle it, the Go module loads it from per-platform modules (`sdks/go/native/<platform>`, pulled in by `go mod tidy`), and the Rust crate links the core directly. No example needs `ISH_NATIVE_LIBRARY`; the Rust crate refuses it with `invalid_argument`.
+Every SDK calls the shared Rust core (`libish_core`, C ABI 6.0). The Python wheels, the npm package, the NuGet package and the Java jar bundle it, the Go module loads it from per-platform modules (`sdks/go/native/<platform>`, pulled in by `go mod tidy`), and the Rust crate links the core directly and loads no library. No example needs `ISH_NATIVE_LIBRARY`.
 
 ---
 
@@ -80,7 +83,7 @@ Every SDK calls the shared Rust core (`libish_core`, C ABI 4.0). The Python whee
 Install from PyPI. Example 09 also needs `httpx` for its HTTP client calls.
 
 ```bash
-pip install ish-harness==0.2.0 httpx
+pip install ish-harness==0.2.1 httpx
 python python/02_workflows.py
 ```
 
@@ -98,13 +101,15 @@ python python/08_approval_gates.py
 python python/09_streaming_and_server.py
 python python/10_interceptors_and_guardrails.py
 python python/11_cli_coding_agent.py
+python python/12_sessions.py
+python python/13_container.py  # requires Docker or Podman
 ```
 
 ---
 
 ## TypeScript (`typescript/`)
 
-Install `ish-harness` 0.2.0 from npm, then run each example with Node.js 22+:
+Install `ish-harness` 0.2.1 from npm, then run each example with Node.js 22+:
 
 ```bash
 (cd typescript && npm install)
@@ -119,6 +124,8 @@ node typescript/08_approval_gates.mjs
 node typescript/09_streaming_and_server.mjs
 node typescript/10_interceptors_and_guardrails.mjs
 node typescript/11_cli_coding_agent.mjs
+node typescript/12_sessions.mjs
+node typescript/13_container.mjs  # requires Docker or Podman
 ```
 
 ---
@@ -174,3 +181,15 @@ The Go module resolves the native library through its per-platform modules, so n
 Every SDK can start the optional ISH control plane (an HTTP/SSE service) in-process through `ControlPlaneServer`. Port 0 binds a free port; the admin API key needs at least 32 characters, and Rust generates one when none is given.
 
 See the [ish-harness README](https://github.com/ish-harness/ish-harness#control-plane-ish-server) for a snippet in each language.
+
+
+## Sessions and containers
+
+Example 12 opens and closes a stored session without calling a model. Example 13 writes and reads
+a file in a local container. It requires Docker or Podman and may download `python:3.12-slim`.
+Example 12 uses read-only mode. Network access inside the container is off by default. ish provides no cloud service.
+The sandbox has not been tested against deliberate breakout attempts.
+
+For Python and TypeScript run `python python/12_sessions.py` or
+`node typescript/12_sessions.mjs`, and use 13 in place of 12 for the container example.
+The Go, C#, Java and Rust runners accept `12` and `13` as topic names.

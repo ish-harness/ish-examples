@@ -15,7 +15,7 @@ use ish_harness::types::{
     CompareOperator, Condition, ConditionCompare, ConditionalBranch, NodeKind, StateReducer,
     WorkflowGraphAddNodeRequest,
 };
-use ish_harness::{Cancellation, Graph, Workflow};
+use ish_harness::{Cancellation, Graph, GraphOptions, Workflow, WorkflowOptions};
 use serde_json::{json, Value};
 
 use super::helpers::{canonical, Args};
@@ -81,7 +81,7 @@ fn counts() -> String {
 
 fn run_onboarding(directory: &std::path::Path) -> Result<(), Box<dyn Error>> {
     // Rust runs the steps in order, feeding each output into the next step.
-    let graph = Graph::new().entry("fetch_user");
+    let graph = Graph::new(GraphOptions::new().entry("fetch_user"))?;
     graph.add_node("fetch_user", fetch_user)?;
     graph.add_node("enrich_profile", enrich_profile)?;
     graph.add_node("generate_report", generate_report)?;
@@ -89,8 +89,10 @@ fn run_onboarding(directory: &std::path::Path) -> Result<(), Box<dyn Error>> {
     graph.add_edge("enrich_profile", "generate_report")?;
     graph.add_edge("generate_report", "END")?;
 
-    let workflow = Workflow::new("wf_onboarding_ada_001")
-        .path(directory.join("workflow.db").to_string_lossy().into_owned());
+    let workflow = Workflow::new(
+        "wf_onboarding_ada_001",
+        WorkflowOptions::new().path(directory.join("workflow.db").to_string_lossy().into_owned()),
+    )?;
     let outcome = (|| -> Result<(), Box<dyn Error>> {
         println!("PART 1: Durable onboarding pipeline with step memoization");
         let run1 = workflow.run_graph(&graph, json!({"user_id": "usr_ada"}))?;
@@ -124,7 +126,7 @@ fn run_control_flow_example() -> Result<(), Box<dyn Error>> {
         }
     };
 
-    let graph = Graph::new().entry("start").max_steps(24);
+    let graph = Graph::new(GraphOptions::new().entry("start").max_steps(24))?;
     graph.add_node("start", step(|_| json!({})))?;
     graph.add_node("left", step(|_| json!({"ordered": ["left"], "sum": 1})))?;
     graph.add_node("right", step(|_| json!({"ordered": ["right"], "sum": 2})))?;
@@ -172,7 +174,7 @@ fn run_control_flow_example() -> Result<(), Box<dyn Error>> {
     graph.set_reducer("ordered", StateReducer::APPEND)?;
     graph.set_reducer("sum", StateReducer::SUM)?;
 
-    let workflow = Workflow::new("wf-control-flow-example");
+    let workflow = Workflow::new("wf-control-flow-example", WorkflowOptions::new())?;
     let initial_state = || json!({"items": ["a", "b", "c"], "score": 0});
     let first = workflow.run_graph(&graph, initial_state())?;
     let calls_after_first = calls.load(AtomicOrdering::SeqCst);

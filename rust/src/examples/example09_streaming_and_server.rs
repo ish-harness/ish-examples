@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 
 use ish_harness::errors;
 use ish_harness::types::ModelResponse;
-use ish_harness::{Agent, AgentStream, Cancellation, HttpServer, Tool};
+use ish_harness::{Agent, AgentStream, Cancellation, HttpServer, HttpServerOptionsInit, Tool};
 use serde_json::{json, Value};
 
 use super::helpers::{canonical, scripted, tool_call, Args};
@@ -210,9 +210,10 @@ fn demo_native_http_server(agent: Arc<Agent>) -> Result<(), Box<dyn Error>> {
         )
     };
 
-    let server = HttpServer::new([&run, &stream_open, &stream_next, &stream_close])
-        .host("127.0.0.1")
-        .port(0);
+    let server = HttpServer::new(
+        [&run, &stream_open, &stream_next, &stream_close],
+        HttpServerOptionsInit::new().host("127.0.0.1").port(0),
+    )?;
     let port = server.start()?.port.unwrap_or_default() as u16;
 
     let outcome = (|| -> Result<(), Box<dyn Error>> {

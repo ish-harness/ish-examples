@@ -2,8 +2,8 @@
 
 Demonstrates:
 - A bounded Sandbox that prevents path traversal attacks
-- Built-in filesystem tools: read_file, write_file, edit_file, delete, ls, glob, grep, execute,
-  which Rust adds to an Agent given the sandbox member
+- Built-in tools: Rust gives an Agent that has the sandbox member bash, read, edit and write
+  (tool_toggles can add grep, glob, ls, delete and eval_code)
 - An agent that drives those tools through a scripted host model (async_model_handler)
 - In-process mathematical and data-transformation evaluation (CodeEvaluator.eval)
 - Declarative permission rules (Permissions; allow/deny policies with glob matching)
@@ -13,10 +13,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from ish import Agent, CodeEvaluator, Permissions, Sandbox
-
-# The filesystem tools Rust adds to an agent given a Sandbox (the catalog of the internal sandbox.tools operation).
-FS_TOOLS = ("read_file", "write_file", "edit_file", "delete", "ls", "glob", "grep", "execute")
-
 
 def scripted(*responses):
     replies = iter(responses)
@@ -30,9 +26,9 @@ def scripted(*responses):
 async def main(sandbox_dir: Path):
     print("=== Example 07: Sandboxed Filesystem & Declarative Permissions ===")
 
-    # 1. Create the sandbox; an agent given it gets the filesystem tools
+    # 1. Create the sandbox; an agent given it gets bash, read, edit and write
     sandbox = Sandbox(root_dir=str(sandbox_dir))
-    print(f"1. Loaded {len(FS_TOOLS)} filesystem tools: {', '.join(FS_TOOLS)}")
+    print("1. An agent given the sandbox gets 4 tools: bash, read, edit, write (tool_toggles can add grep, glob, ls, delete, eval_code)")
 
     # 2. Write and Read a file
     print("2. Writing 'config.json' inside sandbox:")
@@ -71,8 +67,8 @@ async def main(sandbox_dir: Path):
         instructions="You manage files inside the sandbox.",
         sandbox=sandbox,
         async_model_handler=scripted(
-            {"tool_calls": [{"id": "call_1", "name": "write_file", "arguments": {"path": "notes.txt", "content": "Written by the agent."}}]},
-            {"tool_calls": [{"id": "call_2", "name": "read_file", "arguments": {"path": "notes.txt"}}]},
+            {"tool_calls": [{"id": "call_1", "name": "write", "arguments": {"path": "notes.txt", "content": "Written by the agent."}}]},
+            {"tool_calls": [{"id": "call_2", "name": "read", "arguments": {"path": "notes.txt"}}]},
             {"content": "I saved and re-read notes.txt."},
         ),
     )
