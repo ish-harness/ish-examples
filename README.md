@@ -15,7 +15,7 @@ ISH is a Rust-powered runtime for tool-using AI agents and durable workflows. Ev
 
 ## Example coverage
 
-Each language has one standalone example per topic. Every example number does the same thing in all six languages, with the same APIs and the same printed output, so the output of any language can be compared line by line with another. Models are replaced by a scripted host model provider (or a local stub), so every example runs offline and deterministically.
+Each language has one standalone example per topic. Every example number does the same thing in all six languages, with the same APIs and the same printed output, so the output of any language can be compared line by line with another. Models are replaced by a scripted host model provider (or a local stub), so every example runs offline and deterministically. Example 14 is the one that needs a server of your own, a PostgreSQL database, and skips itself without one.
 
 | # | Topic | Python | TypeScript |
 | :--- | :--- | :--- | :--- |
@@ -32,6 +32,7 @@ Each language has one standalone example per topic. Every example number does th
 | 11 | Sandboxed workspace editing | `11_cli_coding_agent.py` | `11_cli_coding_agent.mjs` |
 | 12 | Stored sessions | `12_sessions.py` | `12_sessions.mjs` |
 | 13 | Local container sandbox | `13_container.py` | `13_container.mjs` |
+| 14 | Session messages in PostgreSQL | `14_postgres_sessions.py` | `14_postgres_sessions.mjs` |
 
 The other languages use the same numbering and file name pattern:
 
@@ -59,12 +60,12 @@ The other languages use the same numbering and file name pattern:
 
 | Language | Version | Package |
 | :--- | :--- | :--- |
-| Python | 3.11+ | `ish-harness` 0.2.1 (PyPI) |
-| TypeScript | Node.js 22+ | `ish-harness` 0.2.1 (npm) |
-| Rust | 1.97+ | `ish-harness` 0.2.1 (crates.io) |
-| Go | 1.26+ | `github.com/ish-harness/ish-harness/sdks/go` v0.2.1 |
-| C# | .NET 10+ | `Ish.Harness` 0.2.1 (NuGet) |
-| Java | JDK 25+ | `io.github.ish-harness:ish-harness` 0.2.1 (Maven Central) |
+| Python | 3.11+ | `ish-harness` 0.2.3 (PyPI) |
+| TypeScript | Node.js 22+ | `ish-harness` 0.2.3 (npm) |
+| Rust | 1.97+ | `ish-harness` 0.2.3 (crates.io) |
+| Go | 1.26+ | `github.com/ish-harness/ish-harness/sdks/go` v0.2.3 |
+| C# | .NET 10+ | `Ish.Harness` 0.2.3 (NuGet) |
+| Java | JDK 25+ | `io.github.ish-harness:ish-harness` 0.2.3 (Maven Central) |
 
 ### Model provider keys
 
@@ -74,7 +75,7 @@ None are needed. Every example runs offline against a scripted host model or a l
 
 ## Native library
 
-Every SDK calls the shared Rust core (`libish_core`, C ABI 6.0). The Python wheels, the npm package, the NuGet package and the Java jar bundle it, the Go module loads it from per-platform modules (`sdks/go/native/<platform>`, pulled in by `go mod tidy`), and the Rust crate links the core directly and loads no library. No example needs `ISH_NATIVE_LIBRARY`.
+Every SDK calls the shared Rust core (`libish_core`, C ABI 7.0). The Python wheels, the npm package, the NuGet package and the Java jar bundle it, the Go module loads it from per-platform modules (`sdks/go/native/<platform>`, pulled in by `go mod tidy`), and the Rust crate links the core directly and loads no library. No example needs `ISH_NATIVE_LIBRARY`.
 
 ---
 
@@ -83,7 +84,7 @@ Every SDK calls the shared Rust core (`libish_core`, C ABI 6.0). The Python whee
 Install from PyPI. Example 09 also needs `httpx` for its HTTP client calls.
 
 ```bash
-pip install ish-harness==0.2.1 httpx
+pip install ish-harness==0.2.3 httpx
 python python/02_workflows.py
 ```
 
@@ -103,13 +104,14 @@ python python/10_interceptors_and_guardrails.py
 python python/11_cli_coding_agent.py
 python python/12_sessions.py
 python python/13_container.py  # requires Docker or Podman
+python python/14_postgres_sessions.py  # needs ISH_POSTGRES_URL
 ```
 
 ---
 
 ## TypeScript (`typescript/`)
 
-Install `ish-harness` 0.2.1 from npm, then run each example with Node.js 22+:
+Install `ish-harness` 0.2.3 from npm, then run each example with Node.js 22+:
 
 ```bash
 (cd typescript && npm install)
@@ -126,6 +128,7 @@ node typescript/10_interceptors_and_guardrails.mjs
 node typescript/11_cli_coding_agent.mjs
 node typescript/12_sessions.mjs
 node typescript/13_container.mjs  # requires Docker or Podman
+node typescript/14_postgres_sessions.mjs  # needs ISH_POSTGRES_URL
 ```
 
 ---
@@ -193,3 +196,19 @@ The sandbox has not been tested against deliberate breakout attempts.
 For Python and TypeScript run `python python/12_sessions.py` or
 `node typescript/12_sessions.mjs`, and use 13 in place of 12 for the container example.
 The Go, C#, Java and Rust runners accept `12` and `13` as topic names.
+
+## Session messages in PostgreSQL
+
+Example 14 gives an `Agent` a `Persistence` whose path is a `postgres://` connection string, and a session id. The agent
+loads the session's messages before a run and saves the new ones after it. The example reads the connection string from
+`ISH_POSTGRES_URL` and prints a message and does nothing when it is unset:
+
+```bash
+export ISH_POSTGRES_URL='postgres://user:password@host/database'
+python python/14_postgres_sessions.py
+```
+
+The tables `ish_meta` and `ish_records` are created on first use. Each invocation uses a new session id, so its rows stay
+in the database until you delete them. The connection string takes `sslmode=disable`, `prefer` or `require`; a TLS
+connection verifies the server's certificate. The Go, C#, Java and Rust runners accept `14` as a topic name.
+

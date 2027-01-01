@@ -34,9 +34,10 @@ fn main() {
         }
         "12" | "12_sessions" => examples::run_12_sessions(),
         "13" | "13_container" => examples::run_13_container(),
+        "14" | "14_postgres_sessions" => examples::run_14_postgres_sessions(),
         "all" => examples::run_all(),
         other => {
-            eprintln!("Unknown topic '{other}'. Use 01..13 or all.");
+            eprintln!("Unknown topic '{other}'. Use 01..14 or all.");
             process::exit(1);
         }
     };

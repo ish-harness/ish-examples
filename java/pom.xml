@@ -16,7 +16,7 @@
         <dependency>
             <groupId>io.github.ish-harness</groupId>
             <artifactId>ish-harness</artifactId>
-            <version>0.2.1</version>
+            <version>0.2.3</version>
         </dependency>
     </dependencies>
 
@@ -126,6 +126,13 @@
                         <goals><goal>java</goal></goals>
                         <configuration>
                             <mainClass>io.github.ishharness.examples.Example13_Container</mainClass>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>14_postgres_sessions</id>
+                        <goals><goal>java</goal></goals>
+                        <configuration>
+                            <mainClass>io.github.ishharness.examples.Example14_PostgresSessions</mainClass>
                         </configuration>
                     </execution>
                 </executions>
