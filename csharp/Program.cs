@@ -21,6 +21,7 @@ class Program
         ("11_cli_coding_agent", Example11_CliCodingAgent.RunAsync),
         ("12_sessions", Example12_Sessions.RunAsync),
         ("13_container", Example13_Container.RunAsync),
+        ("14_postgres_sessions", Example14_PostgresSessions.RunAsync),
     ];
 
     static async Task<int> Main(string[] args)
@@ -43,7 +44,7 @@ class Program
                 return 0;
             }
         }
-        Console.Error.WriteLine($"Unknown topic '{topic}'. Use 01..13 or all.");
+        Console.Error.WriteLine($"Unknown topic '{topic}'. Use 01..14 or all.");
         return 1;
     }
 }

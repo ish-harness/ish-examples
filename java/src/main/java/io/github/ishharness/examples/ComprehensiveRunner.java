@@ -81,6 +81,10 @@ public final class ComprehensiveRunner {
             case "13_container":
                 Example13_Container.main(exampleArgs);
                 break;
+            case "14":
+            case "14_postgres_sessions":
+                Example14_PostgresSessions.main(exampleArgs);
+                break;
             case "all":
             default:
                 Example01_Quickstart.main(exampleArgs);
@@ -106,6 +110,7 @@ public final class ComprehensiveRunner {
                 Example11_CliCodingAgent.main(exampleArgs);
                 Example12_Sessions.main(exampleArgs);
                 Example13_Container.main(exampleArgs);
+                Example14_PostgresSessions.main(exampleArgs);
                 break;
         }
 

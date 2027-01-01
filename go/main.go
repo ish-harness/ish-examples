@@ -1,4 +1,4 @@
-// Runs one example by topic (01..13) or all of them; every example uses the ish 0.2.1 surface with no client.
+// Runs one example by topic (01..14) or all of them; every example uses the ish 0.2.3 surface with no client.
 package main
 
 import (
@@ -52,6 +52,7 @@ func runAll() {
 		{"11_cli_coding_agent", run11CliCodingAgent},
 		{"12_sessions", run12Sessions},
 		{"13_container", run13Container},
+		{"14_postgres_sessions", run14PostgresSessions},
 	}
 	for _, step := range steps {
 		fmt.Printf("\n--- Running %s ---\n", step.name)
@@ -99,10 +100,12 @@ func main() {
 		run12Sessions()
 	case "13", "13_container":
 		run13Container()
+	case "14", "14_postgres_sessions":
+		run14PostgresSessions()
 	case "all":
 		runAll()
 	default:
-		fmt.Fprintf(os.Stderr, "Unknown topic %q. Use 01..13 or all.\n", topic)
+		fmt.Fprintf(os.Stderr, "Unknown topic %q. Use 01..14 or all.\n", topic)
 		os.Exit(1)
 	}
 }
